@@ -1,0 +1,4 @@
+{
+  "compilerOptions": {"target":"ES2023","module":"CommonJS","moduleResolution":"node","strict":true,"esModuleInterop":true,"experimentalDecorators":true,"emitDecoratorMetadata":true,"outDir":"dist","rootDir":"src","skipLibCheck":true,"ignoreDeprecations":"6.0"},
+  "include": ["src"]
+}

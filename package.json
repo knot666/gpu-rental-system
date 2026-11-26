@@ -1,0 +1,32 @@
+{
+  "name": "gridline",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=26 <27"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev -w @gridline/api",
+    "dev:web": "npm run dev -w @gridline/web",
+    "migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
+    "rollback:auth": "node --env-file-if-exists=.env scripts/rollback.mjs",
+    "create-user": "node --env-file-if-exists=.env scripts/create-user.mjs",
+    "lint": "eslint apps packages tests scripts",
+    "typecheck": "npm run build -w @gridline/contracts && npm run typecheck -w @gridline/api && npm run typecheck -w @gridline/web",
+    "test": "npm run build -w @gridline/contracts && npm run build -w @gridline/api && node --test tests/*.integration.test.mjs",
+    "test:browser": "npm run build && node --test tests/browser.auth.test.mjs",
+    "build": "npm run build -w @gridline/contracts && npm run build -w @gridline/api && npm run build -w @gridline/web"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.1",
+    "@types/node": "26.6.11",
+    "eslint": "9.39.1",
+    "playwright-core": "1.65.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0"
+  }
+}

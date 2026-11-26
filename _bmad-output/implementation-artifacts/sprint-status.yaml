@@ -1,0 +1,94 @@
+# STATUS DEFINITIONS:
+# ==================
+# Epic Status:
+#   - backlog: Epic not yet started
+#   - in-progress: Epic actively being worked on
+#   - done: All stories in epic completed
+
+# Story Status:
+#   - backlog: Story only exists in epic file
+#   - ready-for-dev: Story file created, ready for development
+#   - in-progress: Developer actively working on implementation
+#   - review: Implementation complete, ready for review
+#   - done: Story completed
+
+# Retrospective Status:
+#   - optional: Can be completed but not required
+#   - done: Retrospective has been completed
+
+# Action Item Status:
+#   - open: Committed during a retrospective, not yet addressed
+#   - in-progress: Actively being worked on
+#   - done: Completed
+
+# WORKFLOW NOTES:
+# ===============
+# - Epic transitions to 'in-progress' automatically when its first story starts (via build's sprint sync)
+# - Stories can be worked in parallel if team capacity allows
+# - Developer typically creates the next story after the previous one is 'done' to incorporate learnings
+# - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
+# - Retrospective appends its action items to action_items; the status view surfaces open ones
+generated: 11-26-2026 15:56
+last_updated: 11-26-2026 21:22
+project: GRIDLINE
+project_key: NOKEY
+tracking_system: file-system
+story_location: _bmad-output/implementation-artifacts
+development_status:
+  epic-1: in-progress
+  1-1-登录-会话及对象权限: done
+  1-2-v4-工作区基础与无障碍规范: backlog
+  1-3-管理员发放初始模拟余额: backlog
+  1-4-指定服务器的即时资源市场: backlog
+  1-5-管理员维护资源池与价格政策: backlog
+  epic-1-retrospective: optional
+
+  epic-2: backlog
+  2-1-学生查看额度并申请或撤回增额: backlog
+  2-2-管理员审批并计算有效月: backlog
+  2-3-新-gpu-购买的完整配额校验: backlog
+  epic-2-retrospective: optional
+
+  epic-3: backlog
+  3-1-三模式选配与成交确认: backlog
+  3-2-原子购买小时-gpu: backlog
+  3-3-小时订单滚动资金预留与秒费: backlog
+  3-4-小时主动结束与确认关机: backlog
+  3-5-购买结果查询与账务故障保护: backlog
+  epic-3-retrospective: optional
+
+  epic-4: backlog
+  4-1-即时购买完整连续日块: backlog
+  4-2-日租有卡-无卡和关机切换: backlog
+  4-3-日租到期-主动退租及退款: backlog
+  epic-4-retrospective: optional
+
+  epic-5: backlog
+  5-1-即时购买独立无卡实例: backlog
+  5-2-无卡关机与余额结束: backlog
+  epic-5-retrospective: optional
+
+  epic-6: backlog
+  6-1-三模式结束后的保留权益: backlog
+  6-2-原服务器即时新购并恢复: backlog
+  6-3-提醒-主动删除与到期清理: backlog
+  epic-6-retrospective: optional
+
+  epic-7: backlog
+  7-1-预设环境模板与来源版本: backlog
+  7-2-保存并使用个人镜像: backlog
+  7-3-镜像存储计费与余额冻结: backlog
+  7-4-删除个人镜像与管理额度: backlog
+  epic-7-retrospective: optional
+
+  epic-8: backlog
+  8-1-模拟监测及小时空闲回收: backlog
+  8-2-权益-费用与异常通知: backlog
+  epic-8-retrospective: optional
+
+  epic-9: backlog
+  9-1-学生订单-余额和可追溯账单: backlog
+  9-2-管理员发放余额与全量对账: backlog
+  9-3-限定事由的紧急结束: backlog
+  9-4-可核对的运营统计: backlog
+  epic-9-retrospective: optional
