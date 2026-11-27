@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { AUTH_EMAIL_MAX_LENGTH, AUTH_PASSWORD_MAX_LENGTH, AUTH_PASSWORD_MIN_LENGTH, isValidAuthPassword, normalizeAuthEmail } from '@gridline/contracts/auth-input.mjs';
 import type { ApiError, AuthResult, Identity } from '@gridline/contracts';
 import { Button, Card, EmptyState as SharedEmptyState, FormField, LoadingState } from './components';
+import { WalletPage, money } from './wallet';
 import './styles.css';
 
 type View = { kind: 'loading' } | { kind: 'signedOut'; notice?: string } | { kind: 'signedIn'; user: Identity; csrfToken: string } | { kind: 'unavailable' };
@@ -66,12 +67,12 @@ function PreviewChart({ admin = false }: { admin?: boolean }) {
   </svg>;
 }
 function EmptyState({ children }: { children: React.ReactNode }) { return <SharedEmptyState className="workspace-empty" role="status" description={children}/>; }
-function StudentHome({ preview, go }: { preview: boolean; go: (id: string) => void }) {
+function StudentHome({ preview, go, balanceMinor }: { preview: boolean; go: (id: string) => void; balanceMinor: string | null }) {
   return <>
     <div className="v2-page-head v4-brand-hero"><div><div className="v2-kicker">个人工作区 <span> / </span> {preview ? '视觉预览' : '已验证会话'}</div><h1 tabIndex={-1} aria-label="学生工作区">算力，尽在掌握。</h1><p>{preview ? '查看正在运行的资源、模拟监测与即将发生的费用。' : `身份与会话已验证；资源与费用将在后续 Story 接入。`}</p></div><svg className="v4-hero-lines" viewBox="0 0 316 120" aria-hidden="true"><path d="M0 100H106L162 44H292"/><path d="M26 118H128L186 60H316"/><path d="M76 119L144 51H228"/><circle cx="162" cy="44" r="3"/><circle cx="186" cy="60" r="3"/></svg><button className="v2-main-action" onClick={() => go('market')}>浏览算力市场 <span>↗</span></button></div>
     <div className="v2-overview-layout"><section className="v2-hero" aria-label="GPU 计算活动"><div className="v2-hero-top"><div><div className="v2-eyebrow">计算活动 · {preview ? '模拟监测' : '尚未接入'}</div><div className="v2-hero-value">{preview ? '28' : '—'}<span>{preview ? '%' : ''}</span><em>{preview ? '当前计算利用率' : '待接入真实监测'}</em></div></div><div className="v2-segments" aria-label="时间范围"><button className="selected" disabled={!preview}>24 小时</button></div></div><div className="v2-chart-zone"><div className="v2-y-axis"><span>100%</span><span>50%</span><span>0%</span></div>{preview ? <PreviewChart/> : <EmptyState>暂无真实监测数据</EmptyState>}</div><div className="v2-x-axis"><span>{preview ? '昨日 14:00' : '时间范围待接入'}</span><span>{preview ? '今日 02:00' : ''}</span><span>{preview ? '今日 14:00' : ''}</span></div><div className="v2-chart-foot"><span><i className="v2-pip"/> {preview ? '来自运行中有卡实例的模拟 GPU 计算信号' : '监测将在实例功能完成后显示'}</span><button onClick={() => go('instances')}>查看实例 <span>↗</span></button></div>{preview && <table className="sr-only"><caption>视觉预览图表替代表格：过去 24 小时模拟 GPU 计算利用率</caption><thead><tr><th>时刻</th><th>利用率</th></tr></thead><tbody><tr><td>昨日 14:00</td><td>18%</td></tr><tr><td>今日 02:00</td><td>61%</td></tr><tr><td>今日 14:00</td><td>28%</td></tr></tbody></table>}</section>
-      <aside className="v2-right-rail"><div className="v2-rail-block"><div className="v2-eyebrow">资源占用</div><div className="v2-rail-title"><strong>{preview ? <>2<small> / 4</small></> : '—'}</strong><span>GPU 配额已占</span></div><div className="v2-capacity"><i style={{ width: preview ? '50%' : '0%' }}/></div><div className="v2-rail-note">{preview ? '基础 2 张 · 临时增额 +2 张' : '配额将在后续 Story 接入'}</div></div><div className="v2-rail-block"><div className="v2-eyebrow">实例状态</div><div className="v2-rail-title"><strong>{preview ? '2' : '—'}</strong><span>台运行中</span></div><div className="v2-rail-note">{preview ? '1 台实例的数据处于免费保留期' : '实例状态尚未接入'}</div></div><div className="v2-rail-block"><div className="v2-eyebrow">模拟余额</div><div className="v2-rail-title"><strong>{preview ? '1650.00' : '—'}</strong><span>币</span></div><button className="v2-text-link" onClick={() => go('billing')}>查看余额与账单 <span>↗</span></button></div></aside></div>
-    <div className="v2-lower"><section className="v2-flow-list"><div className="v2-section-head"><div><div className="v2-eyebrow">运行资产</div><h2>我的实例</h2></div><button onClick={() => go('instances')}>查看全部 <span>↗</span></button></div>{preview ? <><div className="v2-instance-line"><span className="v2-status-dot"/><span className="v2-instance-main"><strong>A100 80GB</strong><small>i-2407 · Compute S-03</small></span><span className="v2-instance-type">按天 GPU</span><span className="v2-instance-state">有卡运行</span></div><div className="v2-instance-line"><span className="v2-status-dot"/><span className="v2-instance-main"><strong>H100 SXM</strong><small>i-2391 · Compute S-02</small></span><span className="v2-instance-type">独立无卡</span><span className="v2-instance-state">无卡运行</span></div></> : <EmptyState>暂无真实实例；实例功能将在后续 Story 接入。</EmptyState>}</section><section className="v2-spend"><div className="v2-section-head"><div><div className="v2-eyebrow">费用观察</div><h2>模拟费用趋势</h2></div><button onClick={() => go('billing')}>账单 <span>↗</span></button></div><div className="v2-spend-total"><strong>{preview ? '1512.19' : '—'}</strong><span>币 · {preview ? '近 7 日已记录' : '尚无真实账单'}</span></div>{preview ? <div className="v2-bars" role="img" aria-label="视觉预览：过去七日模拟费用趋势">{[6, 7, 9, 8, 12, 100, 5].map((value, index) => <div className="v2-bar-slot" key={index}><i style={{ height: `${value}%` }}/><span>{['周三', '周四', '周五', '周六', '周日', '周一', '周二'][index]}</span></div>)}</div> : <EmptyState>费用数据尚未接入</EmptyState>}<div className="v2-spend-foot">{preview ? '包含按天预扣与无卡实例计费；资金预留不算已发生费用。' : '模拟余额与流水将在后续 Story 接入。'}</div>{preview && <table className="sr-only"><caption>视觉预览费用趋势替代表格</caption><tbody><tr><th>周一</th><td>最高</td></tr><tr><th>周二</th><td>较低</td></tr></tbody></table>}</section></div>
+      <aside className="v2-right-rail"><div className="v2-rail-block"><div className="v2-eyebrow">资源占用</div><div className="v2-rail-title"><strong>{preview ? <>2<small> / 4</small></> : '—'}</strong><span>GPU 配额已占</span></div><div className="v2-capacity"><i style={{ width: preview ? '50%' : '0%' }}/></div><div className="v2-rail-note">{preview ? '基础 2 张 · 临时增额 +2 张' : '配额将在后续 Story 接入'}</div></div><div className="v2-rail-block"><div className="v2-eyebrow">实例状态</div><div className="v2-rail-title"><strong>{preview ? '2' : '—'}</strong><span>台运行中</span></div><div className="v2-rail-note">{preview ? '1 台实例的数据处于免费保留期' : '实例状态尚未接入'}</div></div><div className="v2-rail-block"><div className="v2-eyebrow">模拟余额</div><div className="v2-rail-title"><strong>{preview ? '1650.00' : balanceMinor === null ? '—' : money(balanceMinor)}</strong><span>币</span></div><button className="v2-text-link" onClick={() => go('billing')}>查看余额与账单 <span>↗</span></button></div></aside></div>
+    <div className="v2-lower"><section className="v2-flow-list"><div className="v2-section-head"><div><div className="v2-eyebrow">运行资产</div><h2>我的实例</h2></div><button onClick={() => go('instances')}>查看全部 <span>↗</span></button></div>{preview ? <><div className="v2-instance-line"><span className="v2-status-dot"/><span className="v2-instance-main"><strong>A100 80GB</strong><small>i-2407 · Compute S-03</small></span><span className="v2-instance-type">按天 GPU</span><span className="v2-instance-state">有卡运行</span></div><div className="v2-instance-line"><span className="v2-status-dot"/><span className="v2-instance-main"><strong>H100 SXM</strong><small>i-2391 · Compute S-02</small></span><span className="v2-instance-type">独立无卡</span><span className="v2-instance-state">无卡运行</span></div></> : <EmptyState>暂无真实实例；实例功能将在后续 Story 接入。</EmptyState>}</section><section className="v2-spend"><div className="v2-section-head"><div><div className="v2-eyebrow">费用观察</div><h2>模拟费用趋势</h2></div><button onClick={() => go('billing')}>账单 <span>↗</span></button></div><div className="v2-spend-total"><strong>{preview ? '1512.19' : '—'}</strong><span>币 · {preview ? '近 7 日已记录' : '尚无真实账单'}</span></div>{preview ? <div className="v2-bars" role="img" aria-label="视觉预览：过去七日模拟费用趋势">{[6, 7, 9, 8, 12, 100, 5].map((value, index) => <div className="v2-bar-slot" key={index}><i style={{ height: `${value}%` }}/><span>{['周三', '周四', '周五', '周六', '周日', '周一', '周二'][index]}</span></div>)}</div> : <EmptyState>费用数据尚未接入</EmptyState>}<div className="v2-spend-foot">{preview ? '包含按天预扣与无卡实例计费；资金预留不算已发生费用。' : '模拟费用将在计费 Story 接入；当前余额与发放流水可在余额页查看。'}</div>{preview && <table className="sr-only"><caption>视觉预览费用趋势替代表格</caption><tbody><tr><th>周一</th><td>最高</td></tr><tr><th>周二</th><td>较低</td></tr></tbody></table>}</section></div>
     {preview ? <div className="v2-alert-line"><span>即将处理</span><strong>示例：实例 i-2318 将于 11 月 28 日清理</strong><button onClick={() => go('notifications')}>查看提醒 <span>↗</span></button></div> : <div className="v2-alert-line"><span>当前状态</span><strong>身份与会话已由服务端确认</strong><span>学生权限</span></div>}
   </>;
 }
@@ -86,6 +87,9 @@ function App() {
   const [password, setPassword] = useState('');
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
+  const [balanceMinor, setBalanceMinor] = useState<string | null>(null);
+  const [balanceError, setBalanceError] = useState(false);
+  const [balanceVersion, setBalanceVersion] = useState(0);
   const [path, setPath] = useState(window.location.pathname);
   const [collapsed, setCollapsed] = useState(() => window.matchMedia('(min-width: 768px) and (max-width: 1279px)').matches);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -100,6 +104,13 @@ function App() {
   const pendingNavigationFocus = useRef(false);
   const viewRef = useRef<View>(view);
   viewRef.current = view;
+  useEffect(() => {
+    if (view.kind !== 'signedIn' || view.user.role !== 'student') { setBalanceMinor(null); setBalanceError(false); return; }
+    let active = true;
+    void api<{ balanceMinor: string }>('/wallet/me').then(data => { if (active) { setBalanceMinor(data.balanceMinor); setBalanceError(false); } })
+      .catch(() => { if (active) { setBalanceMinor(null); setBalanceError(true); } });
+    return () => { active = false; };
+  }, [view.kind === 'signedIn' ? view.user.id : '', balanceVersion]);
 
   const checkSession = useCallback(async () => {
     const version = ++requestVersion.current;
@@ -121,8 +132,8 @@ function App() {
   useEffect(() => {
     void checkSession();
     const onPop = () => { pendingNavigationFocus.current = true; setPath(window.location.pathname); void checkSession(); };
-    const onFocus = () => { if (document.visibilityState === 'visible') void checkSession(); };
-    const onVisible = () => { if (document.visibilityState === 'visible') void checkSession(); };
+    const onFocus = () => { if (document.visibilityState === 'visible') { setBalanceVersion(v => v + 1); void checkSession(); } };
+    const onVisible = () => { if (document.visibilityState === 'visible') { setBalanceVersion(v => v + 1); void checkSession(); } };
     const onUnauthorized = () => {
       ++requestVersion.current;
       setView({ kind: 'signedOut', notice: '会话已失效，请重新登录。' });
@@ -186,6 +197,7 @@ function App() {
   function navigate(to: string) {
     pendingNavigationFocus.current = true;
     window.history.pushState({}, '', to); setPath(to); setMobileOpen(false); setHelpOpen(false);
+    if (to.endsWith('/billing')) setBalanceVersion(v => v + 1);
     if (to !== '/login') void checkSession();
   }
   async function login(event: React.FormEvent) {
@@ -242,11 +254,12 @@ function App() {
   const prefix = `${ownPath}/preview/`;
   const previewId = route.startsWith(prefix) ? route.slice(prefix.length) : null;
   const allowedPreview = previewId === (user.role === 'admin' ? 'admin' : 'overview') || !!(previewId && (nav.some(item => item.id === previewId) || previewId === 'notifications'));
-  const forbidden = route !== ownPath && !allowedPreview;
+  const realWallet = route === `${ownPath}/${user.role === 'admin' ? 'ledger' : 'billing'}`;
+  const forbidden = route !== ownPath && !allowedPreview && !realWallet;
   const preview = !!previewId && allowedPreview;
-  const activeId = previewId || (user.role === 'admin' ? 'admin' : 'overview');
-  const currentLabel = forbidden ? '无权限' : preview ? `${nav.find(item => item.id === activeId)?.label || '通知中心'} · 视觉预览` : user.role === 'admin' ? '运营概览' : '概览';
-  function go(id: string) { navigate(id === 'overview' || id === 'admin' ? ownPath : `${ownPath}/preview/${id}`); }
+  const activeId = previewId || (realWallet ? (user.role === 'admin' ? 'ledger' : 'billing') : user.role === 'admin' ? 'admin' : 'overview');
+  const currentLabel = forbidden ? '无权限' : preview ? `${nav.find(item => item.id === activeId)?.label || '通知中心'} · 视觉预览` : realWallet ? (user.role === 'admin' ? '余额与对账' : '余额与账单') : user.role === 'admin' ? '运营概览' : '概览';
+  function go(id: string) { navigate(id === 'overview' || id === 'admin' ? ownPath : id === 'ledger' || id === 'billing' ? `${ownPath}/${id}` : `${ownPath}/preview/${id}`); }
   if (preview) return <div className="isolated-preview">
     <header className="isolated-preview-bar"><div><strong tabIndex={-1}>视觉预览 · V4 示例</strong><span>所有数值和操作只在隔离原型中模拟，不读取或写入当前账号的业务数据。</span></div><div className="isolated-preview-actions"><Button ref={helpTrigger} onClick={() => setHelpOpen(true)}>预览说明</Button><Button aria-label="切换浅色或深色主题" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}><Icon name={theme === 'light' ? 'moon' : 'sun'}/></Button><Button variant="primary" onClick={() => navigate(ownPath)}>返回正式首页</Button></div></header>
     <iframe key={`${user.role}-${activeId}-${theme}`} className="isolated-preview-frame" title={`${currentLabel} · 隔离原型`} sandbox="allow-scripts" src={`/visual-preview.html?role=${user.role}&page=${encodeURIComponent(activeId)}&theme=${theme}`}/>
@@ -259,10 +272,10 @@ function App() {
       <div className="nav-scroll"><div className="nav-label">{user.role === 'admin' ? 'OPERATIONS' : 'WORKSPACE'}</div><nav aria-label="主导航">{nav.map((item, index) => <button key={item.id} className={`nav-item${activeId === item.id && !forbidden ? ' active' : ''}`} aria-label={index === 0 ? workspaceName : item.label} aria-current={activeId === item.id && !forbidden ? 'page' : undefined} title={item.label} onClick={() => go(item.id)}><Icon name={item.icon}/><span>{item.label}</span></button>)}</nav><div className="nav-label">ACCOUNT</div><button className={`nav-item${activeId === 'notifications' && !forbidden ? ' active' : ''}`} onClick={() => go('notifications')} title="通知中心"><Icon name="bell"/><span>通知中心</span></button></div>
       <div className="sidebar-foot"><div className="identity"><div className="avatar">{user.email.slice(0, 1).toUpperCase()}</div><span>{user.email}<br/><small>模拟环境 · Asia/Shanghai</small></span></div><button className="sidebar-logout" onClick={() => void logout(csrfToken)} disabled={working}>退出登录</button><button className="sidebar-preview" aria-label="查看 V4 视觉预览" title="查看 V4 视觉预览" onClick={() => navigate(`${ownPath}/preview/${user.role === 'admin' ? 'admin' : 'overview'}`)}><span className="sidebar-preview-label">查看 V4 视觉预览 ↗</span><span className="sidebar-preview-icon" aria-hidden="true">▣</span></button></div>
     </aside>
-    <div className="main"><div className="topbar"><div className="topbar-leading"><button ref={mobileTrigger} className="icon-btn mobile-toggle" aria-label="打开导航" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}><Icon name="menu"/></button><span className="crumb">GRIDLINE <span className="crumb-divider">/</span> {workspaceName} <span className="crumb-divider">/</span> <b>{currentLabel}</b></span></div><div className="top-actions"><span className="balance-chip">{user.role === 'admin' ? '模拟资源池 · 运营视图' : '模拟余额 · 尚未接入'}</span><button className="icon-btn icon-wrap" aria-label="通知中心" onClick={() => go('notifications')}><Icon name="bell"/></button><button className="icon-btn" aria-label="切换浅色或深色主题" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}><Icon name={theme === 'light' ? 'moon' : 'sun'}/></button><span className="role-btn" aria-label={`当前角色：${user.role === 'admin' ? '管理员' : '学生'}`}>{user.role === 'admin' ? '管理员视图' : '学生视图'} <span aria-hidden="true">⌄</span></span></div></div>
+    <div className="main"><div className="topbar"><div className="topbar-leading"><button ref={mobileTrigger} className="icon-btn mobile-toggle" aria-label="打开导航" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}><Icon name="menu"/></button><span className="crumb">GRIDLINE <span className="crumb-divider">/</span> {workspaceName} <span className="crumb-divider">/</span> <b>{currentLabel}</b></span></div><div className="top-actions"><span className="balance-chip">{user.role === 'admin' ? '模拟资源池 · 运营视图' : `模拟余额 · ${balanceError ? '读取失败' : balanceMinor === null ? '读取中' : `${money(balanceMinor)} 币`}`}</span><button className="icon-btn icon-wrap" aria-label="通知中心" onClick={() => go('notifications')}><Icon name="bell"/></button><button className="icon-btn" aria-label="切换浅色或深色主题" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}><Icon name={theme === 'light' ? 'moon' : 'sun'}/></button><span className="role-btn" aria-label={`当前角色：${user.role === 'admin' ? '管理员' : '学生'}`}>{user.role === 'admin' ? '管理员视图' : '学生视图'} <span aria-hidden="true">⌄</span></span></div></div>
       <main className="workspace" id="content">
         {forbidden ? <><div className="page-head"><div><div className="eyebrow">ACCESS / 权限</div><h1 tabIndex={-1}>无权访问此页面</h1><p>你的账号不具备此工作区的访问权限。</p></div></div><section className="permission" role="alert"><Button variant="primary" onClick={() => navigate(ownPath)}>返回我的工作区</Button></section></> : <>
-          {activeId === 'overview' && user.role === 'student' ? <StudentHome preview={false} go={go}/> : <AdminHome preview={false} go={go}/>}
+          {realWallet ? <WalletPage admin={user.role === 'admin'} csrfToken={csrfToken} balanceMinor={balanceMinor} balanceError={balanceError} refresh={() => setBalanceVersion(v => v + 1)}/> : activeId === 'overview' && user.role === 'student' ? <StudentHome preview={false} go={go} balanceMinor={balanceMinor}/> : <AdminHome preview={false} go={go}/>}
         </>}
         {error && <p className="notice bad" role="alert">{error}</p>}
       </main>

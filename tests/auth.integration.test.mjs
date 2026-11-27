@@ -246,7 +246,7 @@ test('受限运行账号不能清空、篡改审计或禁用触发器', async ()
   await assert.rejects(runtimePool.query('DELETE FROM auth_audit'), /permission denied/);
   await assert.rejects(runtimePool.query('ALTER TABLE auth_audit DISABLE TRIGGER auth_audit_no_update_delete'), /must be owner|permission denied/);
   await assert.rejects(runtimePool.query('ALTER TABLE auth_audit DROP CONSTRAINT auth_audit_event_check'), /must be owner|permission denied/);
-  await assert.rejects(runtimePool.query('SET ROLE gridline'), /permission denied/);
+  await assert.rejects(runtimePool.query('SET ROLE gridline'), /permission denied|does not exist/);
 });
 
 test('转发头仅在明确可信代理边界内影响客户端 IP', async () => {

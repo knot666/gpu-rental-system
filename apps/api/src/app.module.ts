@@ -4,9 +4,11 @@ import { AuthController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
 import { SessionGuard, CsrfGuard } from './auth/auth.guard';
 import { DbService } from './db/db.service';
+import { WalletController } from './wallet/wallet.controller';
+import { WalletService } from './wallet/wallet.service';
 
 @Module({
-  controllers: [AuthController],
-  providers: [DbService, AuthService, { provide: APP_GUARD, useClass: SessionGuard }, { provide: APP_GUARD, useClass: CsrfGuard }],
+  controllers: [AuthController, WalletController],
+  providers: [DbService, AuthService, WalletService, { provide: APP_GUARD, useClass: SessionGuard }, { provide: APP_GUARD, useClass: CsrfGuard }],
 })
 export class AppModule {}
