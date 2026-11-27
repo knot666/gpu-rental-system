@@ -1,0 +1,36 @@
+{
+  "before": {
+    "gpu_total": 8,
+    "gpu_occupied": 5
+  },
+  "after": {
+    "gpu_total": 9,
+    "gpu_occupied": 5
+  },
+  "wallet": {
+    "balance_minor": "12525"
+  },
+  "prices": [
+    {
+      "id": "4",
+      "effective_at": "2026-11-28T11:30:14.674Z",
+      "gpu_hourly": "8.5000"
+    },
+    {
+      "id": "1",
+      "effective_at": "2026-11-27T10:04:45.976Z",
+      "gpu_hourly": "8.4000"
+    }
+  ],
+  "audit": [
+    {
+      "reason": "第三批次价格版本操作验收",
+      "occurred_at": "2026-11-27T10:30:14.759Z"
+    },
+    {
+      "reason": "第三批次容量操作验收",
+      "occurred_at": "2026-11-27T10:30:14.562Z"
+    }
+  ],
+  "notes": "Browser UI grant, capacity increase and future price version on isolated local PostgreSQL 18.1. No purchase or rental."
+}

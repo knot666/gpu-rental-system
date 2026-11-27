@@ -8,9 +8,11 @@ import { WalletController } from './wallet/wallet.controller';
 import { WalletService } from './wallet/wallet.service';
 import { CatalogController } from './catalog/catalog.controller';
 import { CatalogService } from './catalog/catalog.service';
+import { CatalogAdminController, CatalogPriceNoticeController } from './catalog/catalog-admin.controller';
+import { CatalogAdminService } from './catalog/catalog-admin.service';
 
 @Module({
-  controllers: [AuthController, WalletController, CatalogController],
-  providers: [DbService, AuthService, WalletService, CatalogService, { provide: APP_GUARD, useClass: SessionGuard }, { provide: APP_GUARD, useClass: CsrfGuard }],
+  controllers: [AuthController, WalletController, CatalogController, CatalogAdminController, CatalogPriceNoticeController],
+  providers: [DbService, AuthService, WalletService, CatalogService, CatalogAdminService, { provide: APP_GUARD, useClass: SessionGuard }, { provide: APP_GUARD, useClass: CsrfGuard }],
 })
 export class AppModule {}

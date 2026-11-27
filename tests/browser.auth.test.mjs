@@ -294,7 +294,11 @@ test('Story 1.2：V4 与 React 的角色、主题及窄屏同条件截图', asyn
       assert.equal(new URL(current.url()).pathname, '/student/market');
       await current.getByRole('heading', { name: targetHeading }).waitFor();
       await current.goto(`${origin}/student/preview/market`);
-    } else assert.equal(new URL(current.url()).pathname, '/admin/preview/pool');
+    } else {
+      assert.equal(new URL(current.url()).pathname, '/admin/pool');
+      await current.getByRole('heading', { name: targetHeading }).waitFor();
+      await current.goto(`${origin}/admin/preview/pool`);
+    }
     await current.frameLocator('iframe.isolated-preview-frame').getByRole('heading', { name: targetHeading }).waitFor();
     assert.equal(await current.getByText('视觉预览 · V4 示例').count(), 1);
     const direct = await context.newPage();
