@@ -2,7 +2,7 @@
 title: 'Story 1.4 指定服务器的即时资源市场'
 type: 'feature'
 created: '2026-11-27'
-status: 'in-progress'
+status: 'in-review'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '0e1c6a6f920df4dafbd5b80933c92a39101f7cd2'
@@ -61,6 +61,8 @@ context: ['_bmad-output/implementation-artifacts/epic-1-context.md']
 ## Spec Change Log
 
 ## Review Triage Log
+
+- 独立集中评审发现详情页头快照误标、无卡示例价缺少重新报价提示、空目录列表与本人摘要不同快照三项。已分别修复并补 PostgreSQL/浏览器回归；同一评审代理在不同上下文聚焦复核三项全部关闭，无剩余阻断。批次人工审核待进行。
 
 ## Verification
 

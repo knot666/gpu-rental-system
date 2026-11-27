@@ -40,9 +40,11 @@ export function MarketPage({ serverId, onServer, onBack }: { serverId?: string;
   const [version, setVersion] = useState(0);
   useEffect(() => {
     let active = true;
-    setLoading(true); setError('');
-    void Promise.all([read<Listing>('servers'), serverId ? read<{ server: Server }>(`servers/${encodeURIComponent(serverId)}`) : Promise.resolve(null)])
-      .then(([list, selected]) => { if (active) { setListing(list); setMine(list.mine); setDetail(selected?.server ?? null); setLoading(false); } })
+    setLoading(true); setError(''); setDetail(null);
+    // 列表和详情是两个独立请求；本人摘要始终注明它来自列表快照。
+    void read<Listing>('servers')
+      .then(async list => active ? { list, selected: serverId ? await read<{ server: Server }>(`servers/${encodeURIComponent(serverId)}`) : null } : null)
+      .then(payload => { if (active && payload) { setListing(payload.list); setMine(payload.list.mine); setDetail(payload.selected?.server ?? null); setLoading(false); } })
       .catch(cause => { if (active) { setError(cause instanceof Error ? cause.message : '资源快照暂时无法加载'); setLoading(false); } });
     return () => { active = false; };
   }, [serverId, version]);
@@ -54,16 +56,17 @@ export function MarketPage({ serverId, onServer, onBack }: { serverId?: string;
     .sort((a, b) => sort === 'price' ? Number(a.price.gpuHourly) - Number(b.price.gpuHourly) :
       sort === 'cards' ? b.gpu.available - a.gpu.available : 0), [listing, tab, model, minCards, priceCeil, sort, search]);
   const current = detail;
+  const shownSnapshot = !loading && !error ? (serverId ? current?.snapshotAt : listing?.snapshotAt) : undefined;
   return <div className="v3-page market-page">
     <div className="v3-head"><div><div className="v3-eyebrow">COMPUTE / 即时资源</div><h1 tabIndex={-1}>{serverId ? (current?.name ?? '服务器详情') : '选择适合你的 GPU。'}</h1><p>{serverId ? '指定服务器的四维容量与当前适用价格。' : '按型号比较主机余量与价格，查看指定服务器的 GPU、CPU、内存和存储。'}</p></div>
-      <div className="v2-snapshot"><span className="v2-live-dot"/> 资源快照 <strong>{listing && localTime(listing.snapshotAt)}</strong><small>Asia/Shanghai</small></div></div>
-    {mine && <div className="market-own" role="status">本人 GPU 配额：基础 {mine.baseGpuLimit} 张 · 已占 {mine.occupiedGpu} 张 · 模拟余额 {money(mine.balanceMinor)} 币</div>}
+      <div className="v2-snapshot"><span className="v2-live-dot"/> 资源快照 <strong>{shownSnapshot && <time dateTime={shownSnapshot}>{localTime(shownSnapshot)}</time>}</strong><small>Asia/Shanghai</small></div></div>
+    {!loading && !error && mine && <div className="market-own" role="status">本人 GPU 配额：基础 {mine.baseGpuLimit} 张 · 已占 {mine.occupiedGpu} 张 · 模拟余额 {money(mine.balanceMinor)} 币 <small>· 列表快照 <time dateTime={mine.snapshotAt}>{fullTime(mine.snapshotAt)}</time></small></div>}
     {loading ? <LoadingState label="正在加载资源快照…"/> : error ? <ErrorState description={error} onRetry={() => setVersion(v => v + 1)}/> : serverId && current ? <>
       <button className="v3-linkbtn" onClick={onBack}>← 返回算力市场</button>
       <div className="v3-market-row market-detail-row"><div><div className="v3-model-top">{current.name} · {current.onSale ? '当前目录' : '暂停新售'}</div><h2><span className="v4-model-chip">GPU</span>{current.gpuModel}</h2><div className="v3-model-sub">价格版本 {current.price.versionId} · {fullTime(current.price.effectiveAt)} 生效</div></div>
         <div className="v3-available"><small>GPU 可用 / 总量</small><div><strong>{current.gpu.available}</strong><small> / {current.gpu.total} 张 · 已占 {current.gpu.occupied}</small></div><div className="v3-cap"><i style={{ width: `${current.gpu.total ? current.gpu.available / current.gpu.total * 100 : 0}%` }}/></div><small>{!current.onSale ? '暂停新售 · 当前余量不可购买' : current.gpu.available ? '当前有卡余量' : 'GPU 售罄'}</small></div>
         <div className="v3-four">{resource('CPU ', current.cpu, '核', 'v4-cpu')}{resource('内存 ', current.memoryGiB, 'GiB', 'v4-memory')}{resource('存储 ', current.storageGiB, 'GiB', 'v4-storage')}</div>
-        <div className="v3-price"><strong>{fmt(current.price.gpuHourly)} 币</strong><small>GPU / 张·小时 · 基础资源另计</small><span className="v4-no-card-example">独立无卡示例价 {example(current)} 币/小时</span></div></div>
+        <div className="v3-price"><strong>{fmt(current.price.gpuHourly)} 币</strong><small>GPU / 张·小时 · 基础资源另计</small><span className="v4-no-card-example">独立无卡示例价 {example(current)} 币/小时</span><small>依实际配置重新报价</small></div></div>
       <div className="v3-notice-inline"><b>当前状态</b><span>{fullTime(current.snapshotAt)} 快照；购买功能尚未开放。此余量与价格不构成成交保证。</span></div>
     </> : <>
       <div className="v3-tabline" role="group" aria-label="主机筛选">{[['all','全部主机'],['gpu','有卡可用'],['none','GPU 售罄']].map(([value,label]) => <button key={value} className={tab === value ? 'active' : ''} aria-pressed={tab === value} onClick={() => setTab(value)}>{label}</button>)}</div>
@@ -78,7 +81,7 @@ export function MarketPage({ serverId, onServer, onBack }: { serverId?: string;
       {filtered.length ? <div>{filtered.map(s => <article key={s.id} className={`v3-market-row ${!s.onSale ? 'paused' : s.gpu.available ? 'has-gpu' : 'no-gpu'}`}><div><div className="v3-model-top">{!s.onSale ? 'PAUSED' : s.gpu.available ? 'IN STOCK' : 'GPU UNAVAILABLE'} · {s.name}</div><h2><span className="v4-model-chip">GPU</span>{s.gpuModel}</h2><div className="v3-model-sub">虚拟服务器 · {s.gpu.total} 张 GPU 总量 · 已占 {s.gpu.occupied}</div></div>
         <div className="v3-available"><small>即时可用 GPU</small><div><strong>{s.gpu.available}</strong><small> / {s.gpu.total} 张</small></div><div className="v3-cap"><i style={{ width: `${s.gpu.total ? s.gpu.available / s.gpu.total * 100 : 0}%` }}/></div><small className={!s.gpu.available ? 'sold' : ''}>{!s.onSale ? '暂停新售' : s.gpu.available ? '当前有卡余量' : 'GPU 售罄 · 基础资源仍可查看'}</small></div>
         <div className="v3-four">{resource('CPU ', s.cpu, '核', 'v4-cpu')}{resource('内存 ', s.memoryGiB, 'GiB', 'v4-memory')}{resource('存储 ', s.storageGiB, 'GiB', 'v4-storage')}</div>
-        <div className="v3-price">{s.gpu.available ? <><strong>{fmt(s.price.gpuHourly)} <small style={{ display: 'inline' }}>币</small></strong><small>GPU / 张·小时 · 基础资源另计{s.onSale ? '' : ' · 暂停新售'}</small></> : <><strong>{example(s)} <small style={{ display: 'inline' }}>币/小时</small></strong><span className="v4-no-card-example">独立无卡参考价</span><small className="v4-no-card-detail">8 核 CPU · 32 GiB 内存 · 120 GiB 存储；GPU 0 张</small><span className="v4-no-card-legacy">{s.gpuModel} 有卡价 {fmt(s.price.gpuHourly)} 币/张·小时 · {s.onSale ? '当前售罄' : '暂停新售'}</span></>}
+        <div className="v3-price">{s.gpu.available ? <><strong>{fmt(s.price.gpuHourly)} <small style={{ display: 'inline' }}>币</small></strong><small>GPU / 张·小时 · 基础资源另计{s.onSale ? '' : ' · 暂停新售'}</small></> : <><strong>{example(s)} <small style={{ display: 'inline' }}>币/小时</small></strong><span className="v4-no-card-example">独立无卡参考价</span><small className="v4-no-card-detail">8 核 CPU · 32 GiB 内存 · 120 GiB 存储；GPU 0 张，依实际配置重新报价</small><span className="v4-no-card-legacy">{s.gpuModel} 有卡价 {fmt(s.price.gpuHourly)} 币/张·小时 · {s.onSale ? '当前售罄' : '暂停新售'}</span></>}
           <button className="v3-linkbtn" onClick={() => onServer(s.id)}>查看服务器 ↗</button></div></article>)}</div> : <EmptyState description="当前筛选没有匹配主机。" action={<button className="v3-linkbtn" onClick={() => { setTab('all'); setModel('all'); setMinCards('all'); setPriceCeil('all'); setSearch(''); }}>清除全部筛选</button>}/>}
       <div className="v3-notice-inline"><b>容量说明</b><span>GPU、CPU、内存、实例存储逐维显示即时快照；价格与余量随时可能变化，快照不承诺成交。购买功能尚未开放。</span></div>
     </>}

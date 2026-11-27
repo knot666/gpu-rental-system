@@ -31,6 +31,27 @@ async function login(user) {
   assert.equal(response.status, 201);
   return response.headers.getSetCookie()[0].split(';')[0];
 }
+async function catalogFixture() {
+  const capacities = (await pool.query('SELECT * FROM server_capacity ORDER BY display_order')).rows;
+  const prices = (await pool.query('SELECT * FROM catalog_price_versions ORDER BY id')).rows;
+  return async () => {
+    // 仅隔离 *_test 库的迁移账号重建受控种子。TRUNCATE 不触发价格版本的 DELETE 禁令。
+    await pool.query('TRUNCATE server_capacity CASCADE');
+    for (const row of capacities) await pool.query(
+      'INSERT INTO server_capacity SELECT * FROM json_populate_record(NULL::server_capacity,$1::json)', [JSON.stringify(row)]);
+    for (const row of prices) await pool.query(`INSERT INTO catalog_price_versions
+      (id,server_id,effective_at,gpu_hourly,gpu_daily,cpu_hourly,memory_gib_hourly,storage_gib_hourly)
+      OVERRIDING SYSTEM VALUE VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [row.id,row.server_id,row.effective_at,row.gpu_hourly,row.gpu_daily,row.cpu_hourly,row.memory_gib_hourly,row.storage_gib_hourly]);
+  };
+}
+async function restorePrices(prices) {
+  await pool.query('TRUNCATE catalog_price_versions CASCADE');
+  for (const row of prices) await pool.query(`INSERT INTO catalog_price_versions
+    (id,server_id,effective_at,gpu_hourly,gpu_daily,cpu_hourly,memory_gib_hourly,storage_gib_hourly)
+    OVERRIDING SYSTEM VALUE VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+  [row.id,row.server_id,row.effective_at,row.gpu_hourly,row.gpu_daily,row.cpu_hourly,row.memory_gib_hourly,row.storage_gib_hourly]);
+}
 before(async () => {
   pool = new pg.Pool({ connectionString: databaseUrl });
   assert.match((await pool.query('SELECT current_database() AS name')).rows[0].name, /_test$/);
@@ -78,36 +99,74 @@ test('本人余额与基础 GPU 额度只读，跨人、管理员和匿名访问
   assert.equal((await call('/student/market/servers', adminCookie)).status, 403);
   assert.equal((await call('/student/market/me')).status, 401);
   await assert.rejects(runtime.query('UPDATE server_capacity SET gpu_occupied=0 WHERE id=$1', ['s02']), /permission denied/);
-  await assert.rejects(runtime.query('INSERT INTO catalog_price_versions(server_id,gpu_hourly,gpu_daily,cpu_hourly,memory_gib_hourly,storage_gib_hourly) VALUES ($1,1,1,1,1,1)', ['s02']), /permission denied/);
+  await assert.rejects(runtime.query('UPDATE catalog_price_versions SET gpu_hourly=1 WHERE server_id=$1', ['s02']), /permission denied/);
+});
+
+test('空目录仍以一个数据库快照返回 meta、本人非零余额和占用', async () => {
+  const studentCookie = await login(student), adminCookie = await login(admin);
+  const csrfToken = (await call('/auth/me', adminCookie)).data.csrfToken;
+  const grant = await fetch(`${base}/api/v1/admin/wallet/grants`, { method: 'POST', headers: {
+    Cookie: adminCookie, Origin: process.env.APP_ORIGIN, 'X-CSRF-Token': csrfToken,
+    'Idempotency-Key': randomUUID(), 'Content-Type': 'application/json',
+  }, body: JSON.stringify({ targetUserId: student.id, amountMinor: '98765', reason: '市场快照测试' }) });
+  assert.equal(grant.status, 201);
+  await pool.query('INSERT INTO student_gpu_usage(user_id,occupied_gpu) VALUES ($1,1)', [student.id]);
+  const restore = await catalogFixture();
+  try {
+    await pool.query('TRUNCATE server_capacity CASCADE');
+    const empty = await call('/student/market/servers', studentCookie);
+    assert.equal(empty.status, 200); assert.deepEqual(empty.data.servers, []);
+    assert.ok(Date.parse(empty.data.snapshotAt));
+    assert.equal(empty.data.mine.snapshotAt, empty.data.snapshotAt);
+    assert.equal(empty.data.mine.userId, student.id);
+    assert.equal(empty.data.mine.balanceMinor, '98765');
+    assert.equal(empty.data.mine.occupiedGpu, 1);
+    assert.equal(empty.data.mine.baseGpuLimit, 2);
+  } finally { await restore(); }
+});
+
+test('列表和详情跨请求容量变化各自保留对应快照', async () => {
+  const cookie = await login(student);
+  const list = (await call('/student/market/servers', cookie)).data;
+  const original = list.servers.find(row => row.id === 's01');
+  await pool.query("UPDATE server_capacity SET cpu_occupied=cpu_occupied+1 WHERE id='s01'");
+  try {
+    const detail = (await call('/student/market/servers/s01', cookie)).data;
+    assert.equal(detail.server.cpu.occupied, original.cpu.occupied + 1);
+    assert.equal(detail.snapshotAt, detail.server.snapshotAt);
+    assert.equal(list.mine.snapshotAt, list.snapshotAt);
+    assert.notEqual(detail.snapshotAt, list.snapshotAt);
+  } finally { await pool.query("UPDATE server_capacity SET cpu_occupied=cpu_occupied-1 WHERE id='s01'"); }
 });
 
 test('价格变化及未来版本：刷新只呈现快照时刻已生效价格，旧快照不回写', async () => {
   const cookie = await login(student);
   const old = (await call('/student/market/servers/s01', cookie)).data.server;
+  const oldPrice = old.price.gpuHourly;
+  const original = (await pool.query('SELECT * FROM catalog_price_versions ORDER BY id')).rows;
   const future = new Date(Date.now() + 60_000);
-  const futureRow = await pool.query(`INSERT INTO catalog_price_versions(server_id,effective_at,gpu_hourly,gpu_daily,cpu_hourly,memory_gib_hourly,storage_gib_hourly)
-    VALUES ('s01',$1,99,99,.25,.06,.02) RETURNING id`, [future]);
   try {
+    await pool.query(`INSERT INTO catalog_price_versions(server_id,effective_at,gpu_hourly,gpu_daily,cpu_hourly,memory_gib_hourly,storage_gib_hourly)
+      VALUES ('s01',$1,99,99,.25,.06,.02)`, [future]);
     assert.equal((await call('/student/market/servers/s01', cookie)).data.server.price.versionId, old.price.versionId);
-    const currentRow = await pool.query(`INSERT INTO catalog_price_versions(server_id,effective_at,gpu_hourly,gpu_daily,cpu_hourly,memory_gib_hourly,storage_gib_hourly)
-      VALUES ('s01',clock_timestamp(),9.75,156,.25,.06,.02) RETURNING id`);
-    try {
-      const fresh = (await call('/student/market/servers/s01', cookie)).data.server;
-      assert.equal(fresh.price.gpuHourly, '9.7500'); assert.notEqual(fresh.price.versionId, old.price.versionId);
-      assert.equal(old.price.gpuHourly, '8.4000');
-    } finally { await pool.query('DELETE FROM catalog_price_versions WHERE id=$1', [currentRow.rows[0].id]); }
-  } finally { await pool.query('DELETE FROM catalog_price_versions WHERE id=$1', [futureRow.rows[0].id]); }
+    await pool.query(`INSERT INTO catalog_price_versions(server_id,effective_at,gpu_hourly,gpu_daily,cpu_hourly,memory_gib_hourly,storage_gib_hourly)
+      VALUES ('s01',clock_timestamp(),9.75,156,.25,.06,.02)`);
+    const fresh = (await call('/student/market/servers/s01', cookie)).data.server;
+    assert.equal(fresh.price.gpuHourly, '9.7500'); assert.notEqual(fresh.price.versionId, old.price.versionId);
+    assert.equal(old.price.gpuHourly, oldPrice);
+  } finally { await restorePrices(original); }
 });
 
 test('暂停新售保留真实容量和价格快照，数据库约束阻止超额占用', async () => {
   const cookie = await login(student);
+  const before = (await call('/student/market/servers/s01', cookie)).data.server;
   await pool.query("UPDATE server_capacity SET on_sale=false WHERE id='s01'");
   try {
     const row = (await call('/student/market/servers/s01', cookie)).data.server;
-    assert.equal(row.onSale, false); assert.equal(row.gpu.available, 3);
-    assert.equal(row.price.gpuHourly, '8.4000');
-    await assert.rejects(pool.query("UPDATE server_capacity SET gpu_occupied=9 WHERE id='s01'"), /check constraint/);
-  } finally { await pool.query("UPDATE server_capacity SET on_sale=true WHERE id='s01'"); }
+    assert.equal(row.onSale, false); assert.equal(row.gpu.available, before.gpu.available);
+    assert.equal(row.price.gpuHourly, before.price.gpuHourly);
+    await assert.rejects(pool.query('UPDATE server_capacity SET gpu_occupied=$1 WHERE id=$2', [row.gpu.total + 1,'s01']), /check constraint/);
+  } finally { await pool.query("UPDATE server_capacity SET on_sale=$1 WHERE id='s01'", [before.onSale]); }
 });
 
 test('100 个并发列表查询 p95 ≤ 2 秒', async () => {

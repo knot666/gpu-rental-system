@@ -11,7 +11,7 @@ import { chromium } from 'playwright-core';
 import { createServer as createViteServer } from 'vite';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
-if (!databaseUrl) throw new Error('浏览器钱包测试要求独立 PostgreSQL 18 TEST_DATABASE_URL');
+if (!databaseUrl) throw new Error('浏览器市场测试要求独立 PostgreSQL 18 TEST_DATABASE_URL');
 const evidence = resolve('_bmad-output/implementation-artifacts/visual-evidence/story-1-4');
 const prototypePath = resolve('_bmad-output/planning-artifacts/ux-designs/ux-gpu-rental-system-2026-11-25/mockups/console-visual-v4.html');
 const password = 'TestPassword-2026!';
@@ -42,6 +42,14 @@ before(async () => {
   pool = new pg.Pool({ connectionString: databaseUrl });
   assert.match((await pool.query('SELECT current_database() AS name')).rows[0].name, /_test$/);
   execFileSync(process.execPath, ['scripts/migrate.mjs'], { env: { ...process.env, MIGRATION_DATABASE_URL: databaseUrl }, stdio: 'pipe' });
+  // 浏览器截图在隔离测试库重置为 V4 受控容量/价格状态；迁移角色负责可重放夹具，运行角色不具备此权限。
+  await pool.query('TRUNCATE server_capacity CASCADE');
+  await pool.query(`INSERT INTO server_capacity (id,name,gpu_model,display_order,gpu_total,gpu_occupied,cpu_total,cpu_occupied,memory_gib_total,memory_gib_occupied,storage_gib_total,storage_gib_occupied) VALUES
+    ('s01','Compute S-01','RTX 4090',1,8,5,64,36,256,144,2000,1260),
+    ('s02','Compute S-02','H100 SXM',2,4,4,96,48,768,384,4000,2420),
+    ('s03','Compute S-03','A100 80GB',3,8,6,128,64,1024,512,6000,3400)`);
+  await pool.query(`INSERT INTO catalog_price_versions(server_id,gpu_hourly,gpu_daily,cpu_hourly,memory_gib_hourly,storage_gib_hourly) VALUES
+    ('s01',8.4,156,.25,.06,.02),('s02',27.6,540,.25,.06,.02),('s03',15.2,300,.25,.06,.02)`);
   role = `gridline_catalog_browser_${randomBytes(5).toString('hex')}`;
   const secret = randomBytes(32).toString('hex');
   await pool.query(`CREATE ROLE ${role} LOGIN PASSWORD '${secret}'`);
@@ -82,7 +90,7 @@ test('正式市场筛选、售罄、空态、详情、刷新及 V4 同视口截�
   await page.getByRole('heading', { name: '选择适合你的 GPU。' }).waitFor();
   await page.getByText('本人 GPU 配额：基础 2 张 · 已占 0 张').waitFor();
   const sold = page.locator('.v3-market-row.no-gpu');
-  assert.match(await sold.textContent(), /H100 SXM.*GPU 售罄.*48.*384.*1580.*独立无卡参考价/);
+  assert.match(await sold.textContent(), /H100 SXM.*GPU 售罄.*48.*384.*1580.*独立无卡参考价.*依实际配置重新报价/);
   assert.equal(await page.getByRole('button', { name: /选配|购买|创建独立无卡/ }).count(), 0);
   const prototype = await context.newPage();
   await prototype.goto(pathToFileURL(prototypePath).toString());
@@ -105,15 +113,22 @@ test('正式市场筛选、售罄、空态、详情、刷新及 V4 同视口截�
   assert.equal(await page.locator('.v3-market-row').count(), 1);
   await page.getByRole('button', { name: '查看服务器 ↗' }).click();
   await page.getByText(/价格版本 \d+/).waitFor();
-  assert.match(await page.locator('.market-detail-row').textContent(), /GPU 售罄.*48.*384.*1580.*独立无卡示例价/);
+  assert.match(await page.locator('.market-detail-row').textContent(), /GPU 售罄.*48.*384.*1580.*独立无卡示例价.*依实际配置重新报价/);
   await page.screenshot({ path: resolve(evidence, 'student-react-market-detail-sold-light-655x800.png'), animations: 'disabled' });
   await page.getByRole('button', { name: '← 返回算力市场' }).click();
-  const updated = await pool.query(`INSERT INTO catalog_price_versions(server_id,effective_at,gpu_hourly,gpu_daily,cpu_hourly,memory_gib_hourly,storage_gib_hourly)
-    VALUES ('s01',clock_timestamp(),10.25,156,.25,.06,.02) RETURNING id`);
+  const originalPrices = (await pool.query('SELECT * FROM catalog_price_versions ORDER BY id')).rows;
   try {
+    await pool.query(`INSERT INTO catalog_price_versions(server_id,effective_at,gpu_hourly,gpu_daily,cpu_hourly,memory_gib_hourly,storage_gib_hourly)
+      VALUES ('s01',clock_timestamp(),10.25,156,.25,.06,.02)`);
     await page.getByRole('button', { name: '刷新余量 ↗' }).click();
     await page.locator('.v3-market-row').first().getByText('10.25').waitFor();
-  } finally { await pool.query('DELETE FROM catalog_price_versions WHERE id=$1', [updated.rows[0].id]); }
+  } finally {
+    await pool.query('TRUNCATE catalog_price_versions CASCADE');
+    for (const row of originalPrices) await pool.query(`INSERT INTO catalog_price_versions
+      (id,server_id,effective_at,gpu_hourly,gpu_daily,cpu_hourly,memory_gib_hourly,storage_gib_hourly)
+      OVERRIDING SYSTEM VALUE VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [row.id,row.server_id,row.effective_at,row.gpu_hourly,row.gpu_daily,row.cpu_hourly,row.memory_gib_hourly,row.storage_gib_hourly]);
+  }
   await context.close();
 });
 
@@ -130,6 +145,42 @@ test('暂停新售有容量时显示暂停，不误称售罄或可售', async ()
     await row.getByRole('button', { name: '查看服务器 ↗' }).click();
     await page.getByText('暂停新售 · 当前余量不可购买').waitFor();
   } finally { await pool.query("UPDATE server_capacity SET on_sale=true WHERE id='s01'"); await context.close(); }
+});
+
+test('跨请求容量变化时详情页头用详情时间，本人摘要标注列表时间', async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  await login(page, users.find(u => u.role === 'student'));
+  await page.goto(`${origin}/student/market`);
+  await page.locator('.v3-market-row').first().waitFor();
+  let selectedList;
+  await page.route('**/api/v1/student/market/servers', async route => {
+    const response = await route.fetch();
+    selectedList = await response.json();
+    await route.fulfill({ response });
+  });
+  await page.route('**/api/v1/student/market/servers/s01', async route => {
+    await pool.query("UPDATE server_capacity SET cpu_occupied=cpu_occupied+1 WHERE id='s01'");
+    await route.continue();
+  });
+  try {
+    const detailResponse = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/student/market/servers/s01');
+    await page.locator('.v3-market-row').first().getByRole('button', { name: '查看服务器 ↗' }).click();
+    const detail = await (await detailResponse).json();
+    await page.getByRole('heading', { name: 'Compute S-01' }).waitFor();
+    assert.ok(selectedList);
+    assert.equal(selectedList.servers[0].cpu.occupied, 36);
+    assert.equal(detail.server.cpu.occupied, 37);
+    assert.notEqual(selectedList.snapshotAt, detail.snapshotAt);
+    assert.equal(await page.locator('.v2-snapshot time').getAttribute('datetime'), detail.snapshotAt);
+    assert.equal(await page.locator('.market-own time').getAttribute('datetime'), selectedList.mine.snapshotAt);
+    assert.match(await page.locator('.market-own').textContent(), /列表快照/);
+  } finally {
+    await page.unroute('**/api/v1/student/market/servers');
+    await page.unroute('**/api/v1/student/market/servers/s01');
+    await pool.query("UPDATE server_capacity SET cpu_occupied=cpu_occupied-1 WHERE id='s01'");
+    await context.close();
+  }
 });
 
 test('离线错误有重试，管理员不能进入学生市场', async () => {

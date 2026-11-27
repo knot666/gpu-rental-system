@@ -39,8 +39,8 @@ development_status:
   1-1-登录-会话及对象权限: done
   1-2-v4-工作区基础与无障碍规范: done
   1-3-管理员发放初始模拟余额: review
-  1-4-指定服务器的即时资源市场: in-progress
-  1-5-管理员维护资源池与价格政策: backlog
+  1-4-指定服务器的即时资源市场: review
+  1-5-管理员维护资源池与价格政策: in-progress
   epic-1-retrospective: optional
 
   epic-2: backlog
