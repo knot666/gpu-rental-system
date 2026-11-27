@@ -1,0 +1,39 @@
+/* Shared controls inherit the approved V4 tokens and base class names. */
+.btn.accent{background:var(--accent);border-color:var(--accent);color:var(--panel)}
+.btn.danger{color:var(--bad);border-color:var(--bad)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--muted)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px}
+.panel-pad{padding:21px}
+.section-title{font-size:0.875rem;font-weight:650;letter-spacing:-.01em;margin:0}
+.section-sub{font-size:0.75rem;color:var(--muted);margin:5px 0 0}
+.gl-form-field{min-width:0}
+.form-label{font-size:0.6875rem;font-weight:650;display:block;margin-bottom:7px}
+.field{height:auto;min-height:2.125rem;border:1px solid var(--strong-line);border-radius:6px;background:var(--panel);color:var(--ink);padding:0 10px;min-width:0;width:100%}
+.field:focus-visible,.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.form-help{color:var(--quiet);font-size:0.6875rem;margin:6px 0 0}
+.gl-field-error{color:var(--bad);font-size:0.75rem;margin:6px 0 0}
+.table-wrap{overflow:auto}.table-wrap:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.table{width:100%;border-collapse:collapse;min-width:650px;text-align:left;font-size:0.75rem}
+.table th{font-size:0.6875rem;color:var(--quiet);font-weight:600;background:var(--panel-2);white-space:nowrap}
+.table td,.table th{border-bottom:1px solid var(--line);padding:12px 14px;vertical-align:middle}
+.table tr:last-child td{border-bottom:0}.table tbody tr:hover{background:var(--panel-2)}
+.chart{width:100%;height:180px;display:block}.gl-chart-data{margin-top:18px}.gl-chart-data h3{font-size:0.75rem;margin:0 0 8px}
+.badge{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:5px;padding:3px 7px;color:var(--muted);font-size:0.6875rem;white-space:nowrap}
+.badge::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor}
+.badge.good{color:var(--good);background:var(--good-soft);border-color:transparent}
+.badge.warn{color:var(--warn);background:var(--warn-soft);border-color:transparent}
+.badge.bad{color:var(--bad);background:var(--bad-soft);border-color:transparent}
+.modal-cover{position:fixed;inset:0;background:#11121688;z-index:15;display:grid;place-items:center;padding:20px}
+.modal{background:var(--panel);border:1px solid var(--line);border-radius:10px;width:min(470px,100%);max-height:calc(100vh - 40px);overflow:auto;box-shadow:var(--shadow);padding:23px}
+.modal h2{font-size:1.0625rem;margin:0 0 9px;letter-spacing:-.02em}.gl-dialog-body{font-size:0.75rem;line-height:1.7;color:var(--muted)}
+.modal-footer{display:flex;justify-content:flex-end;gap:8px;margin-top:20px;flex-wrap:wrap}
+.gl-state{padding:46px 20px;text-align:center;color:var(--muted);font-size:0.75rem}.gl-state strong{display:block;color:var(--ink);font-size:0.875rem;margin-bottom:8px}.gl-state p{line-height:1.6}.gl-state .btn{margin-top:16px}
+.gl-loading{display:flex;align-items:center;justify-content:center;gap:10px}.gl-spinner{width:16px;height:16px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:gl-spin .8s linear infinite}@keyframes gl-spin{to{transform:rotate(360deg)}}
+@media(max-width:767px){.modal-footer .btn{min-height:44px}.gl-state .btn{min-height:44px}}
+@media(prefers-reduced-motion:reduce){.gl-spinner{animation:none;border-top-color:var(--line);background:var(--accent-soft)}}
+@media (any-pointer: coarse) {
+  .btn, .field, .gl-form-field input, .modal-footer button, .gl-state button { min-width: 44px; min-height: 44px; }
+}
+/* Interactive boundaries must remain distinguishable against the field surface. */
+.field{border-color:#737b87}
+:root[data-theme=dark] .field{border-color:#8b8d98}
