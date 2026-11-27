@@ -290,7 +290,11 @@ test('Story 1.2：V4 与 React 的角色、主题及窄屏同条件截图', asyn
     const targetLabel = role === 'student' ? '算力市场' : '资源池';
     const targetHeading = role === 'student' ? '选择适合你的 GPU。' : '资源池';
     await sidebarNav.getByRole('button', { name: targetLabel }).click();
-    assert.equal(new URL(current.url()).pathname, `/${role}/preview/${role === 'student' ? 'market' : 'pool'}`);
+    if (role === 'student') {
+      assert.equal(new URL(current.url()).pathname, '/student/market');
+      await current.getByRole('heading', { name: targetHeading }).waitFor();
+      await current.goto(`${origin}/student/preview/market`);
+    } else assert.equal(new URL(current.url()).pathname, '/admin/preview/pool');
     await current.frameLocator('iframe.isolated-preview-frame').getByRole('heading', { name: targetHeading }).waitFor();
     assert.equal(await current.getByText('视觉预览 · V4 示例').count(), 1);
     const direct = await context.newPage();

@@ -321,3 +321,6 @@ body { font-size: .875rem; }
 .wallet-actor summary{font-size:.6875rem;color:var(--muted);cursor:pointer;white-space:nowrap}
 .wallet-actor code{display:block;overflow-wrap:anywhere;user-select:text;font-size:.6875rem}
 .wallet-actor p{margin:5px 0;font-size:.6875rem}
+.market-own{font-size:.75rem;color:var(--muted);border-top:1px solid var(--v3-rule);padding:11px 0 15px;margin-top:-22px}.market-page .v3-market-row .v3-price .v3-linkbtn{margin-top:8px}.market-detail-row{margin-top:24px}.market-page .v2-snapshot{white-space:nowrap}.market-page .gl-state{margin:24px 0}.market-page .v3-market-row .v3-four{min-width:0}.market-page .v3-market-row .v3-four b{overflow-wrap:anywhere}
+
+.v3-market-row.paused{border-left:2px solid var(--muted);opacity:.8}.v3-market-row.paused .v3-available strong{color:var(--muted)}
