@@ -43,10 +43,10 @@ development_status:
   1-5-管理员维护资源池与价格政策: review
   epic-1-retrospective: optional
 
-  epic-2: backlog
-  2-1-学生查看额度并申请或撤回增额: backlog
-  2-2-管理员审批并计算有效月: backlog
-  2-3-新-gpu-购买的完整配额校验: backlog
+  epic-2: in-progress
+  2-1-学生查看额度并申请或撤回增额: review
+  2-2-管理员审批并计算有效月: review
+  2-3-新-gpu-购买的完整配额校验: review
   epic-2-retrospective: optional
 
   epic-3: backlog

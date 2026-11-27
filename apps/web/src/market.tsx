@@ -6,7 +6,7 @@ type Dimension = { total: number; occupied: number; available: number };
 type Server = { id: string; name: string; gpuModel: string; onSale: boolean; gpu: Dimension; cpu: Dimension;
   memoryGiB: Dimension; storageGiB: Dimension; snapshotAt: string; price: { versionId: string; effectiveAt: string;
   gpuHourly: string; gpuDaily: string; cpuHourly: string; memoryGiBHourly: string; storageGiBHourly: string } };
-type Mine = { baseGpuLimit: number; occupiedGpu: number; balanceMinor: string; snapshotAt: string };
+type Mine = { baseGpuLimit: number; extraGpuLimit: number; gpuLimit: number; availableGpu: number; occupiedGpu: number; quotaExpiresAt: string | null; balanceMinor: string; snapshotAt: string };
 type Listing = { servers: Server[]; snapshotAt: string; mine: Mine };
 const fmt = (value: string | number) => Number(value).toFixed(2);
 const localTime = (value: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai',
@@ -48,6 +48,12 @@ export function MarketPage({ serverId, onServer, onBack }: { serverId?: string;
       .catch(cause => { if (active) { setError(cause instanceof Error ? cause.message : '资源快照暂时无法加载'); setLoading(false); } });
     return () => { active = false; };
   }, [serverId, version]);
+  useEffect(() => {
+    if (!mine?.quotaExpiresAt) return;
+    const delay=Math.max(25,Math.min(24*60*60*1000,new Date(mine.quotaExpiresAt).getTime()-Date.now()+25));
+    const timer=setTimeout(()=>setVersion(v=>v+1),delay);
+    return ()=>clearTimeout(timer);
+  },[mine]);
   const filtered = useMemo(() => (listing?.servers ?? []).filter(s =>
     (tab === 'all' || (tab === 'gpu' ? s.gpu.available > 0 && s.onSale : s.gpu.available === 0)) &&
     (model === 'all' || s.gpuModel === model) && (minCards === 'all' || s.gpu.available >= Number(minCards)) &&
@@ -60,7 +66,7 @@ export function MarketPage({ serverId, onServer, onBack }: { serverId?: string;
   return <div className="v3-page market-page">
     <div className="v3-head"><div><div className="v3-eyebrow">COMPUTE / 即时资源</div><h1 tabIndex={-1}>{serverId ? (current?.name ?? '服务器详情') : '选择适合你的 GPU。'}</h1><p>{serverId ? '指定服务器的四维容量与当前适用价格。' : '按型号比较主机余量与价格，查看指定服务器的 GPU、CPU、内存和存储。'}</p></div>
       <div className="v2-snapshot"><span className="v2-live-dot"/> 资源快照 <strong>{shownSnapshot && <time dateTime={shownSnapshot}>{localTime(shownSnapshot)}</time>}</strong><small>Asia/Shanghai</small></div></div>
-    {!loading && !error && mine && <div className="market-own" role="status">本人 GPU 配额：基础 {mine.baseGpuLimit} 张 · 已占 {mine.occupiedGpu} 张 · 模拟余额 {money(mine.balanceMinor)} 币 <small>· 列表快照 <time dateTime={mine.snapshotAt}>{fullTime(mine.snapshotAt)}</time></small></div>}
+    {!loading && !error && mine && <div className="market-own" role="status">本人 GPU 配额：基础 {mine.baseGpuLimit} 张{mine.extraGpuLimit>0&&<> · 有效增额 +{mine.extraGpuLimit} 张 · 当前可新增 {mine.availableGpu} 张 · 截止 <time dateTime={mine.quotaExpiresAt!}>{fullTime(mine.quotaExpiresAt!)}</time></>} · 已占 {mine.occupiedGpu} 张 · 模拟余额 {money(mine.balanceMinor)} 币 <small>· 列表快照 <time dateTime={mine.snapshotAt}>{fullTime(mine.snapshotAt)}</time></small></div>}
     {loading ? <LoadingState label="正在加载资源快照…"/> : error ? <ErrorState description={error} onRetry={() => setVersion(v => v + 1)}/> : serverId && current ? <>
       <button className="v3-linkbtn" onClick={onBack}>← 返回算力市场</button>
       <div className="v3-market-row market-detail-row"><div><div className="v3-model-top">{current.name} · {current.onSale ? '当前目录' : '暂停新售'}</div><h2><span className="v4-model-chip">GPU</span>{current.gpuModel}</h2><div className="v3-model-sub">价格版本 {current.price.versionId} · {fullTime(current.price.effectiveAt)} 生效</div></div>

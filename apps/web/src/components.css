@@ -17,6 +17,7 @@
 .table th{font-size:0.6875rem;color:var(--quiet);font-weight:600;background:var(--panel-2);white-space:nowrap}
 .table td,.table th{border-bottom:1px solid var(--line);padding:12px 14px;vertical-align:middle}
 .table tr:last-child td{border-bottom:0}.table tbody tr:hover{background:var(--panel-2)}
+.quota-approvals-table{min-width:780px}.quota-approvals-table .quota-applicant{display:block;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.quota-approvals-table .quota-reason{display:block;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.quota-approvals-table td:nth-child(5){min-width:120px}
 .chart{width:100%;height:180px;display:block}.gl-chart-data{margin-top:18px}.gl-chart-data h3{font-size:0.75rem;margin:0 0 8px}
 .badge{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:5px;padding:3px 7px;color:var(--muted);font-size:0.6875rem;white-space:nowrap}
 .badge::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor}

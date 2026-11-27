@@ -10,9 +10,11 @@ import { CatalogController } from './catalog/catalog.controller';
 import { CatalogService } from './catalog/catalog.service';
 import { CatalogAdminController, CatalogPriceNoticeController } from './catalog/catalog-admin.controller';
 import { CatalogAdminService } from './catalog/catalog-admin.service';
+import { QuotaController, QuotaAdminController } from './quota/quota.controller';
+import { QuotaService } from './quota/quota.service';
 
 @Module({
-  controllers: [AuthController, WalletController, CatalogController, CatalogAdminController, CatalogPriceNoticeController],
-  providers: [DbService, AuthService, WalletService, CatalogService, CatalogAdminService, { provide: APP_GUARD, useClass: SessionGuard }, { provide: APP_GUARD, useClass: CsrfGuard }],
+  controllers: [AuthController, WalletController, CatalogController, CatalogAdminController, CatalogPriceNoticeController, QuotaController, QuotaAdminController],
+  providers: [DbService, AuthService, WalletService, CatalogService, CatalogAdminService, QuotaService, { provide: APP_GUARD, useClass: SessionGuard }, { provide: APP_GUARD, useClass: CsrfGuard }],
 })
 export class AppModule {}

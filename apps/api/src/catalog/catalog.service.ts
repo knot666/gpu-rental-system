@@ -6,7 +6,7 @@ import { DbService } from '../db/db.service';
 type Row = { id: string | null; name: string; gpu_model: string; on_sale: boolean; gpu_total: number; gpu_occupied: number;
   cpu_total: number; cpu_occupied: number; memory_gib_total: number; memory_gib_occupied: number;
   storage_gib_total: number; storage_gib_occupied: number; price_version_id: string; price_effective_at: Date;
-  gpu_hourly: string; gpu_daily: string; cpu_hourly: string; memory_gib_hourly: string; storage_gib_hourly: string; balance_minor: string; personal_occupied_gpu: number; snapshot_at: Date };
+  gpu_hourly: string; gpu_daily: string; cpu_hourly: string; memory_gib_hourly: string; storage_gib_hourly: string; balance_minor: string; personal_occupied_gpu: number; extra_gpu: number; quota_expires: Date | null; snapshot_at: Date };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const dimension = (total: number, occupied: number) => ({ total, occupied, available: total - occupied });
 
@@ -23,7 +23,7 @@ export class CatalogService {
     const result = await this.db.query<Row>(`WITH snap AS (SELECT statement_timestamp() AS at)
       SELECT catalog.*,
         snap.at AS snapshot_at,coalesce(w.balance_minor,0)::text AS balance_minor,
-        coalesce(u.occupied_gpu,0)::int AS personal_occupied_gpu
+        coalesce(u.occupied_gpu,0)::int AS personal_occupied_gpu,coalesce(g.extra_gpu,0)::int AS extra_gpu,g.expires_at AS quota_expires
       FROM snap
       LEFT JOIN LATERAL (
         SELECT c.*,p.id::text AS price_version_id,p.effective_at AS price_effective_at,
@@ -36,6 +36,7 @@ export class CatalogService {
       ) catalog ON true
       LEFT JOIN wallet_accounts w ON w.user_id=$2
       LEFT JOIN student_gpu_usage u ON u.user_id=$2
+      LEFT JOIN LATERAL (SELECT extra_gpu,expires_at FROM quota_current_grant($2,snap.at)) g ON true
       ORDER BY catalog.display_order NULLS LAST`, [id ?? null, identity.id]);
     if (id && result.rows[0].id === null) throw new AuthError(404, 'NOT_FOUND', '服务器不存在');
     const servers = result.rows.filter((row): row is Row & { id: string } => row.id !== null)
@@ -48,17 +49,22 @@ export class CatalogService {
         storageGiBHourly: row.storage_gib_hourly }, snapshotAt: row.snapshot_at }));
     const snapshotAt = result.rows[0].snapshot_at;
     return id ? { server: servers[0], snapshotAt } :
-      { servers, snapshotAt, mine: { userId: identity.id, baseGpuLimit: 2, occupiedGpu: result.rows[0].personal_occupied_gpu,
+      { servers, snapshotAt, mine: { userId: identity.id, baseGpuLimit: 2, extraGpuLimit: result.rows[0].extra_gpu, gpuLimit: 2+result.rows[0].extra_gpu,
+        availableGpu: Math.max(0,2+result.rows[0].extra_gpu-result.rows[0].personal_occupied_gpu),
+        quotaExpiresAt: result.rows[0].quota_expires, occupiedGpu: result.rows[0].personal_occupied_gpu,
         balanceMinor: result.rows[0].balance_minor, snapshotAt } };
   }
   async mine(identity: Identity, ownerId: string) {
     this.student(identity);
     if (!uuid.test(ownerId) || ownerId !== identity.id) throw new AuthError(403, 'FORBIDDEN', '无权查看其他用户的数据');
-    const result = await this.db.query<{ balance_minor: string; occupied_gpu: number; snapshot_at: Date }>(
+    const result = await this.db.query<{ balance_minor: string; occupied_gpu: number; extra_gpu: number; quota_expires: Date | null; snapshot_at: Date }>(
       `WITH snap AS (SELECT statement_timestamp() AS at)
-       SELECT coalesce(w.balance_minor,0)::text AS balance_minor,coalesce(u.occupied_gpu,0)::int AS occupied_gpu,snap.at AS snapshot_at
-       FROM snap LEFT JOIN wallet_accounts w ON w.user_id=$1 LEFT JOIN student_gpu_usage u ON u.user_id=$1`, [ownerId]);
-    return { userId: ownerId, baseGpuLimit: 2, occupiedGpu: result.rows[0].occupied_gpu,
+       SELECT coalesce(w.balance_minor,0)::text AS balance_minor,coalesce(u.occupied_gpu,0)::int AS occupied_gpu,coalesce(g.extra_gpu,0)::int AS extra_gpu,g.expires_at AS quota_expires,snap.at AS snapshot_at
+       FROM snap LEFT JOIN wallet_accounts w ON w.user_id=$1 LEFT JOIN student_gpu_usage u ON u.user_id=$1
+       LEFT JOIN LATERAL (SELECT extra_gpu,expires_at FROM quota_current_grant($1,snap.at)) g ON true`, [ownerId]);
+    return { userId: ownerId, baseGpuLimit: 2, extraGpuLimit: result.rows[0].extra_gpu, gpuLimit: 2+result.rows[0].extra_gpu,
+      availableGpu: Math.max(0,2+result.rows[0].extra_gpu-result.rows[0].occupied_gpu),
+      quotaExpiresAt: result.rows[0].quota_expires, occupiedGpu: result.rows[0].occupied_gpu,
       balanceMinor: result.rows[0].balance_minor, snapshotAt: result.rows[0].snapshot_at };
   }
 }
