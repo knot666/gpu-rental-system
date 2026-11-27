@@ -21,6 +21,8 @@
 
 007 迁移冻结和隔离库重建后，`gridline_test` 完整 PostgreSQL 回归 `npm test` **39/39**、1.4 专项 PostgreSQL **7/7**（100 并发 p95 32.9 ms）、完整 Chromium 回归 `npm run test:browser` **18/18**、1.4 专项浏览器 **4/4** 通过。完整浏览器首轮发现旧管理员导航测试仍断言 `/admin/preview/pool`；该测试现断言真实 `/admin/pool`，再显式打开隔离预览页。跨请求浏览器测试现只记录详情导航触发的列表响应，避免匹配前一轮列表请求。`npm run lint`、`npm run typecheck` 和 `git diff --check` 通过。所有数据库测试使用本机隔离测试库，未安装依赖；浏览器回归后恢复 1.1–1.3 既有追踪 PNG，仅保留 1.4 的新截图。
 
+定稿前补充：Node.js 26.13.1 LTS 下的 lint、typecheck、build、完整 PostgreSQL 40/40 和浏览器 20/20 均通过；版本、校验和及运行条件见 [第三批次技术补充](batch-3-node26-final-check.md)。
+
 ## 未完成与风险
 
 - 购买、租借和配额增额写入属后续 Story；本 Story 的容量基线不代表已确认权益。`student_gpu_usage` 的真实占用更新由后续 Allocation 在同一事务内接入。

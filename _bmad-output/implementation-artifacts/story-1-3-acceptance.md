@@ -23,6 +23,8 @@
 
 运行环境：本机 PostgreSQL 18.1 的独立 `gridline_test`，本机 Chrome；无需新依赖。2026-11-27 按顺序执行 `TEST_DATABASE_URL=postgresql://knot@127.0.0.1:55444/gridline_test npm test`，**27/27 通过**；随后保持 PG 测试写入的 501 名学生，执行 `TEST_DATABASE_URL=postgresql://knot@127.0.0.1:55444/gridline_test npm run test:browser`，**14/14 通过**。此前 `npm run lint`、`npm run typecheck`、`npm run build` 均通过。数据库故障注入测试中预期打印一次已捕获的 500 日志。V4 图像和差异处理见 [视觉对照](visual-evidence/story-1-3/visual-comparison.md)。
 
+定稿前补充：使用已核验的 Node.js 26.13.1 LTS 再运行 lint、typecheck、build、完整 PostgreSQL 40/40 与浏览器 20/20，均通过；共享凭据及数据库故障期失败审计的系统级边界见 [第三批次技术补充](batch-3-node26-final-check.md)。
+
 ## 未关闭事项
 
 - 不同上下文 Agent 的独立针对性评审及聚焦复核已完成：学生资格竞态、账本/审计与冲正约束、成对伪造余额、分页、搜索、失败重试和浏览器夹具问题均关闭。复核者在真实 PG 验证伪造审计被拒、旧库迁移重放，在 501 名学生残留后浏览器 2/2 通过；无剩余阻断。第三批次人工审核尚未进行。
