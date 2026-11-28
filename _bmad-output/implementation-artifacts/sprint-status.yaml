@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-26-2026 15:56
-last_updated: 11-27-2026 17:14
+last_updated: 11-28-2026 15:37
 project: GRIDLINE
 project_key: NOKEY
 tracking_system: file-system
@@ -41,13 +41,13 @@ development_status:
   1-3-管理员发放初始模拟余额: review
   1-4-指定服务器的即时资源市场: review
   1-5-管理员维护资源池与价格政策: review
-  epic-1-retrospective: optional
+  epic-1-retrospective: done
 
   epic-2: in-progress
   2-1-学生查看额度并申请或撤回增额: review
   2-2-管理员审批并计算有效月: review
   2-3-新-gpu-购买的完整配额校验: review
-  epic-2-retrospective: optional
+  epic-2-retrospective: done
 
   epic-3: in-progress
   3-1-三模式选配与成交确认: review
@@ -55,7 +55,7 @@ development_status:
   3-3-小时订单滚动资金预留与秒费: review
   3-4-小时主动结束与确认关机: review
   3-5-购买结果查询与账务故障保护: review
-  epic-3-retrospective: optional
+  epic-3-retrospective: done
 
   epic-4: backlog
   4-1-即时购买完整连续日块: backlog
@@ -92,3 +92,62 @@ development_status:
   9-3-限定事由的紧急结束: backlog
   9-4-可核对的运营统计: backlog
   epic-9-retrospective: optional
+action_items:
+  - id: "sprint-1-retro-s1-01-human-review"
+    epic: 1
+    action: "Complete and record centralized human acceptance for Sprint 1 Stories
+      1.3-3.5; update each to done only after approval."
+    owner: "Product and human acceptance owner"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/sprint-1-retrospective-2026-11-28.md"
+  - id: "sprint-1-retro-s1-02-outage-audit"
+    epic: 1
+    action: "Design and rehearse an independent persistent audit and alert path for
+      failed operations during database outage, with request correlation and recovery
+      reconciliation."
+    owner: "Security and platform architecture"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/sprint-1-retrospective-2026-11-28.md"
+  - id: "sprint-1-retro-s1-03-db-identity"
+    epic: 1
+    action: "Assess shared database credential identity binding and verify the selected
+      isolation or trusted identity approach against cross-user and administrator
+      access."
+    owner: "Security and platform architecture"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/sprint-1-retrospective-2026-11-28.md"
+  - id: "sprint-1-retro-s1-04-screen-reader"
+    epic: 1
+    action: "Run the deferred VoiceOver/NVDA system acceptance, fix findings, retest,
+      and record human sign-off."
+    owner: "Accessibility QA and acceptance owner"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/sprint-1-retrospective-2026-11-28.md"
+  - id: "sprint-1-retro-s1-08-git-baseline"
+    epic: 1
+    action: "Create a stable start-of-sprint Git baseline and include Story IDs in
+      commit subjects for future traceable retrospectives."
+    owner: "Repository maintainer"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/sprint-1-retrospective-2026-11-28.md"
+  - id: "sprint-1-retro-s1-06-notification-delivery"
+    epic: 2
+    action: "Connect the real notification consumer in Story 8.2 and verify claim/retry,
+      deduplication, pre-delivery state recheck, and delivery evidence."
+    owner: "Story 8.2 owner"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/sprint-1-retrospective-2026-11-28.md"
+  - id: "sprint-1-retro-s1-07-sprint2-gates"
+    epic: 2
+    action: "Run S2-A/B/C integration gates with real PostgreSQL races, Worker recovery,
+      full ledger reconciliation, and launch-gate review."
+    owner: "Sprint 2 batch owner"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/sprint-1-retrospective-2026-11-28.md"
+  - id: "sprint-1-retro-s1-05-rental-pagination"
+    epic: 3
+    action: "Add stable cursor pagination to rental history and rental incident lists;
+      verify discovery and ordering beyond 100 entries."
+    owner: "Rental and billing owner"
+    status: open
+    ref: "_bmad-output/implementation-artifacts/sprint-1-retrospective-2026-11-28.md"
