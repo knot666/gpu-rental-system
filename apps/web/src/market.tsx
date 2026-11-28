@@ -24,8 +24,8 @@ function resource(label: string, value: Dimension, unit: string, className: stri
 function example(s: Server) {
   return fmt(8 * Number(s.price.cpuHourly) + 32 * Number(s.price.memoryGiBHourly) + 120 * Number(s.price.storageGiBHourly));
 }
-export function MarketPage({ serverId, onServer, onBack }: { serverId?: string;
-  onServer: (id: string) => void; onBack: () => void }) {
+export function MarketPage({ serverId, onServer, onBack, onConfigure }: { serverId?: string;
+  onServer: (id: string) => void; onBack: () => void; onConfigure?: (id: string) => void }) {
   const [listing, setListing] = useState<Listing | null>(null);
   const [mine, setMine] = useState<Mine | null>(null);
   const [detail, setDetail] = useState<Server | null>(null);
@@ -73,7 +73,7 @@ export function MarketPage({ serverId, onServer, onBack }: { serverId?: string;
         <div className="v3-available"><small>GPU 可用 / 总量</small><div><strong>{current.gpu.available}</strong><small> / {current.gpu.total} 张 · 已占 {current.gpu.occupied}</small></div><div className="v3-cap"><i style={{ width: `${current.gpu.total ? current.gpu.available / current.gpu.total * 100 : 0}%` }}/></div><small>{!current.onSale ? '暂停新售 · 当前余量不可购买' : current.gpu.available ? '当前有卡余量' : 'GPU 售罄'}</small></div>
         <div className="v3-four">{resource('CPU ', current.cpu, '核', 'v4-cpu')}{resource('内存 ', current.memoryGiB, 'GiB', 'v4-memory')}{resource('存储 ', current.storageGiB, 'GiB', 'v4-storage')}</div>
         <div className="v3-price"><strong>{fmt(current.price.gpuHourly)} 币</strong><small>GPU / 张·小时 · 基础资源另计</small><span className="v4-no-card-example">独立无卡示例价 {example(current)} 币/小时</span><small>依实际配置重新报价</small></div></div>
-      <div className="v3-notice-inline"><b>当前状态</b><span>{fullTime(current.snapshotAt)} 快照；购买功能尚未开放。此余量与价格不构成成交保证。</span></div>
+      <div className="v3-notice-inline"><b>当前状态</b><span>{fullTime(current.snapshotAt)} 快照；{onConfigure ? '内部验收环境可进入小时选配。' : '购买功能尚未开放。'}此余量与价格不构成成交保证。</span>{onConfigure && <button className="v3-primary" onClick={() => onConfigure(current.id)}>选配资源 ↗</button>}</div>
     </> : <>
       <div className="v3-tabline" role="group" aria-label="主机筛选">{[['all','全部主机'],['gpu','有卡可用'],['none','GPU 售罄']].map(([value,label]) => <button key={value} className={tab === value ? 'active' : ''} aria-pressed={tab === value} onClick={() => setTab(value)}>{label}</button>)}</div>
       <div className="v3-market-filter">

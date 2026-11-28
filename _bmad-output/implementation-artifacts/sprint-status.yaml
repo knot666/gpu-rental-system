@@ -49,12 +49,12 @@ development_status:
   2-3-新-gpu-购买的完整配额校验: review
   epic-2-retrospective: optional
 
-  epic-3: backlog
-  3-1-三模式选配与成交确认: backlog
-  3-2-原子购买小时-gpu: backlog
-  3-3-小时订单滚动资金预留与秒费: backlog
-  3-4-小时主动结束与确认关机: backlog
-  3-5-购买结果查询与账务故障保护: backlog
+  epic-3: in-progress
+  3-1-三模式选配与成交确认: review
+  3-2-原子购买小时-gpu: review
+  3-3-小时订单滚动资金预留与秒费: review
+  3-4-小时主动结束与确认关机: review
+  3-5-购买结果查询与账务故障保护: review
   epic-3-retrospective: optional
 
   epic-4: backlog

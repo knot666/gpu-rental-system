@@ -129,14 +129,28 @@ test('列表和详情跨请求容量变化各自保留对应快照', async () =>
   const cookie = await login(student);
   const list = (await call('/student/market/servers', cookie)).data;
   const original = list.servers.find(row => row.id === 's01');
-  await pool.query("UPDATE server_capacity SET cpu_occupied=cpu_occupied+1 WHERE id='s01'");
+  const capacity = await pool.connect();
+  try {
+    await capacity.query('BEGIN');
+    await capacity.query("UPDATE rental_capacity_baseline SET cpu=cpu+1 WHERE server_id='s01'");
+    await capacity.query("UPDATE server_capacity SET cpu_occupied=cpu_occupied+1 WHERE id='s01'");
+    await capacity.query('COMMIT');
+  } finally { capacity.release(); }
   try {
     const detail = (await call('/student/market/servers/s01', cookie)).data;
     assert.equal(detail.server.cpu.occupied, original.cpu.occupied + 1);
     assert.equal(detail.snapshotAt, detail.server.snapshotAt);
     assert.equal(list.mine.snapshotAt, list.snapshotAt);
     assert.notEqual(detail.snapshotAt, list.snapshotAt);
-  } finally { await pool.query("UPDATE server_capacity SET cpu_occupied=cpu_occupied-1 WHERE id='s01'"); }
+  } finally {
+    const capacity = await pool.connect();
+    try {
+      await capacity.query('BEGIN');
+      await capacity.query("UPDATE rental_capacity_baseline SET cpu=cpu-1 WHERE server_id='s01'");
+      await capacity.query("UPDATE server_capacity SET cpu_occupied=cpu_occupied-1 WHERE id='s01'");
+      await capacity.query('COMMIT');
+    } finally { capacity.release(); }
+  }
 });
 
 test('价格变化及未来版本：刷新只呈现快照时刻已生效价格，旧快照不回写', async () => {

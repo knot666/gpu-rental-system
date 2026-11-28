@@ -38,6 +38,16 @@ async function login(page, user) {
   await page.getByRole('button', { name: '登录', exact: true }).click();
   await page.getByRole('heading', { name: user.role === 'admin' ? '管理员工作区' : '学生工作区' }).waitFor();
 }
+async function adjustSeedCpu(delta) {
+  const client=await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('UPDATE rental_capacity_baseline SET cpu=cpu+$1 WHERE server_id=$2',[delta,'s01']);
+    await client.query('UPDATE server_capacity SET cpu_occupied=cpu_occupied+$1 WHERE id=$2',[delta,'s01']);
+    await client.query('COMMIT');
+  } catch(error) { await client.query('ROLLBACK'); throw error; }
+  finally { client.release(); }
+}
 before(async () => {
   pool = new pg.Pool({ connectionString: databaseUrl });
   assert.match((await pool.query('SELECT current_database() AS name')).rows[0].name, /_test$/);
@@ -153,14 +163,14 @@ test('跨请求容量变化时详情页头用详情时间，本人摘要标注�
   await login(page, users.find(u => u.role === 'student'));
   await page.goto(`${origin}/student/market`);
   await page.locator('.v3-market-row').first().waitFor();
-  let selectedList;
+  const selectedLists=[];
   await page.route('**/api/v1/student/market/servers', async route => {
     const response = await route.fetch();
-    selectedList = await response.json();
+    selectedLists.push(await response.json());
     await route.fulfill({ response });
   });
   await page.route('**/api/v1/student/market/servers/s01', async route => {
-    await pool.query("UPDATE server_capacity SET cpu_occupied=cpu_occupied+1 WHERE id='s01'");
+    await adjustSeedCpu(1);
     await route.continue();
   });
   try {
@@ -168,17 +178,18 @@ test('跨请求容量变化时详情页头用详情时间，本人摘要标注�
     await page.locator('.v3-market-row').first().getByRole('button', { name: '查看服务器 ↗' }).click();
     const detail = await (await detailResponse).json();
     await page.getByRole('heading', { name: 'Compute S-01' }).waitFor();
-    assert.ok(selectedList);
-    assert.equal(selectedList.servers[0].cpu.occupied, 36);
+    assert.ok(selectedLists.length);
+    assert.ok(selectedLists.every(list => list.servers[0].cpu.occupied === 36));
     assert.equal(detail.server.cpu.occupied, 37);
-    assert.notEqual(selectedList.snapshotAt, detail.snapshotAt);
+    assert.ok(selectedLists.every(list => list.snapshotAt !== detail.snapshotAt));
     assert.equal(await page.locator('.v2-snapshot time').getAttribute('datetime'), detail.snapshotAt);
-    assert.equal(await page.locator('.market-own time').getAttribute('datetime'), selectedList.mine.snapshotAt);
+    const shownListTime=await page.locator('.market-own time').getAttribute('datetime');
+    assert.ok(selectedLists.some(list => list.mine.snapshotAt === shownListTime));
     assert.match(await page.locator('.market-own').textContent(), /列表快照/);
   } finally {
     await page.unroute('**/api/v1/student/market/servers');
     await page.unroute('**/api/v1/student/market/servers/s01');
-    await pool.query("UPDATE server_capacity SET cpu_occupied=cpu_occupied-1 WHERE id='s01'");
+    await adjustSeedCpu(-1);
     await context.close();
   }
 });

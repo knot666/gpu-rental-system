@@ -7,6 +7,7 @@ export class WalletController {
   constructor(private readonly wallet: WalletService) {}
   @Get('wallet/me') balance(@Req() request: AuthRequest) { return this.wallet.balance(request.identity!, request.identity!.id); }
   @Get('wallet/me/records') ownRecords(@Req() request: AuthRequest, @Query('cursor') cursor?: string) { return this.wallet.ownRecords(request.identity!, cursor); }
+  @Get('wallet/me/reservation-events') reservationEvents(@Req() request: AuthRequest) { return this.wallet.reservationEvents(request.identity!); }
   @Get('wallet/users/:ownerId') ownedBalance(@Req() request: AuthRequest, @Param('ownerId') ownerId: string) {
     return this.wallet.balance(request.identity!, ownerId);
   }

@@ -15,7 +15,7 @@ if (!databaseUrl) throw new Error('浏览器钱包测试要求独立 PostgreSQL 
 const evidence = resolve('_bmad-output/implementation-artifacts/visual-evidence/story-1-3');
 const prototypePath = resolve('_bmad-output/planning-artifacts/ux-designs/ux-gpu-rental-system-2026-11-25/mockups/console-visual-v4.html');
 const password = 'TestPassword-2026!';
-let pool, app, vite, browser, origin, role, users = [];
+let pool, maintenance, dbName, app, vite, browser, origin, role, users = [];
 async function freePort() { return new Promise((resolvePort, reject) => {
   const server = createServer(); server.once('error', reject);
   server.listen(0, '127.0.0.1', () => {
@@ -39,14 +39,19 @@ async function login(page, user) {
   await page.getByRole('heading', { name: user.role === 'admin' ? '管理员工作区' : '学生工作区' }).waitFor();
 }
 before(async () => {
-  pool = new pg.Pool({ connectionString: databaseUrl });
+  const rootUrl=new URL(databaseUrl);rootUrl.pathname='/postgres';
+  maintenance=new pg.Client({connectionString:rootUrl.toString()});await maintenance.connect();
+  dbName=`gridline_wallet_browser_${randomBytes(6).toString('hex')}_test`;
+  await maintenance.query(`CREATE DATABASE ${dbName}`);
+  const freshUrl=new URL(databaseUrl);freshUrl.pathname=`/${dbName}`;
+  pool = new pg.Pool({ connectionString: freshUrl.toString() });
   assert.match((await pool.query('SELECT current_database() AS name')).rows[0].name, /_test$/);
-  execFileSync(process.execPath, ['scripts/migrate.mjs'], { env: { ...process.env, MIGRATION_DATABASE_URL: databaseUrl }, stdio: 'pipe' });
+  execFileSync(process.execPath, ['scripts/migrate.mjs'], { env: { ...process.env, MIGRATION_DATABASE_URL: freshUrl.toString() }, stdio: 'pipe' });
   role = `gridline_wallet_browser_${randomBytes(5).toString('hex')}`;
   const secret = randomBytes(32).toString('hex');
   await pool.query(`CREATE ROLE ${role} LOGIN PASSWORD '${secret}'`);
   await pool.query(`GRANT gridline_runtime TO ${role}`);
-  const url = new URL(databaseUrl); url.username = role; url.password = secret;
+  const url = new URL(freshUrl); url.username = role; url.password = secret;
   process.env.DATABASE_URL = url.toString();
   const webPort = await freePort(), apiPort = await freePort();
   origin = `http://127.0.0.1:${webPort}`;
@@ -64,13 +69,10 @@ before(async () => {
 after(async () => {
   await browser?.close(); await vite?.close(); await app?.close();
   if (pool) {
-    // 测试文件串行运行，且仅允许独立 *_test 库清理 fixture。
-    if (users.length) {
-      await pool.query('TRUNCATE auth_audit,auth_login_attempts,auth_sessions,auth_emergency_grants,auth_user_roles,auth_users CASCADE');
-    }
     if (role) await pool.query(`DROP ROLE ${role}`);
     await pool.end();
   }
+  if(maintenance){if(dbName)await maintenance.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);await maintenance.end();}
 });
 
 test('管理员真实页面发放、学生本人余额与 V4 同条件截图', async () => {
@@ -156,7 +158,7 @@ test('读取失败结束加载并重试，管理员搜索失败恢复与冲正�
   await page.unroute('**/api/v1/wallet/me'); await page.unroute('**/api/v1/wallet/me/records');
   await page.getByRole('button', { name: '重试余额' }).click();
   await page.locator('.v3-bill-stats strong').first().filter({ hasText: '123.45 币' }).waitFor();
-  await page.getByRole('button', { name: '重试流水' }).click();
+  // 余额恢复会重新触发流水请求，避免与自动恢复时消失的重试按钮竞态。
   await page.locator('.v3-ledger-row:not(.head)').first().waitFor();
   await context.clearCookies();
   await login(page, admin);

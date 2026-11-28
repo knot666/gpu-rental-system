@@ -142,6 +142,7 @@ test('父行锁后重新核验并发占用；相同命令写入只有一个结�
   const before = await s01(), lock = await pool.connect();
   try {
     await lock.query('BEGIN');
+    await lock.query("UPDATE rental_capacity_baseline SET gpu=gpu+1 WHERE server_id='s01'");
     await lock.query("UPDATE server_capacity SET gpu_occupied=gpu_occupied+1 WHERE id='s01'");
     const pending = call(path,adminCookie,command(before,{ gpuTotal: before.gpu.occupied }));
     await setTimeout(60);

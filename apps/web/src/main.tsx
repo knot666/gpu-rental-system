@@ -5,6 +5,7 @@ import type { ApiError, AuthResult, Identity } from '@gridline/contracts';
 import { Button, Card, EmptyState as SharedEmptyState, FormField, LoadingState } from './components';
 import { WalletPage, money } from './wallet';
 import { MarketPage } from './market';
+import { RentalConfigPage, RentalsPage } from './rental';
 import { PoolPage } from './pool';
 import { PriceNoticesPage } from './price-notices';
 import { QuotaPage, ApprovalsPage } from './quota';
@@ -204,11 +205,12 @@ function App() {
   useEffect(() => {
     if (!pendingNavigationFocus.current || view.kind === 'loading') return;
     pendingNavigationFocus.current = false;
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('.workspace h1, .isolated-preview-bar strong, .login-panel h2')?.focus());
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.workspace h1, .isolated-preview-bar strong, .login-panel h2')?.focus({ preventScroll: true }));
   }, [path, view.kind]);
   function navigate(to: string) {
     pendingNavigationFocus.current = true;
     window.history.pushState({}, '', to); setPath(to); setMobileOpen(false); setHelpOpen(false);
+    window.scrollTo(0, 0);
     if (to.endsWith('/billing')) setBalanceVersion(v => v + 1);
     if (to !== '/login') void checkSession();
   }
@@ -266,17 +268,20 @@ function App() {
   const prefix = `${ownPath}/preview/`;
   const previewId = route.startsWith(prefix) ? route.slice(prefix.length) : null;
   const allowedPreview = previewId === (user.role === 'admin' ? 'admin' : 'overview') || !!(previewId && (nav.some(item => item.id === previewId) || previewId === 'notifications'));
+  const internalRental = import.meta.env.VITE_INTERNAL_RENTAL === 'true';
+  const configMatch = internalRental && user.role === 'student' ? /^\/student\/market\/([a-z][a-z0-9-]{1,31})\/configure$/.exec(route) : null;
+  const realInstances = internalRental && user.role === 'student' && route === '/student/instances';
   const marketMatch = user.role === 'student' ? /^\/student\/market(?:\/([a-z][a-z0-9-]{1,31}))?$/.exec(route) : null;
   const realWallet = route === `${ownPath}/${user.role === 'admin' ? 'ledger' : 'billing'}`;
   const realPool = user.role === 'admin' && route === '/admin/pool';
   const realNotices = user.role === 'student' && route === '/student/notifications';
   const realQuota = user.role === 'student' && route === '/student/quota';
   const realApprovals = user.role === 'admin' && route === '/admin/approvals';
-  const forbidden = route !== ownPath && !allowedPreview && !realWallet && !marketMatch && !realPool && !realNotices && !realQuota && !realApprovals;
+  const forbidden = route !== ownPath && !allowedPreview && !realWallet && !marketMatch && !realPool && !realNotices && !realQuota && !realApprovals && !configMatch && !realInstances;
   const preview = !!previewId && allowedPreview;
-  const activeId = previewId || (marketMatch ? 'market' : realPool ? 'pool' : realNotices ? 'notifications' : realQuota ? 'quota' : realApprovals ? 'approvals' : realWallet ? (user.role === 'admin' ? 'ledger' : 'billing') : user.role === 'admin' ? 'admin' : 'overview');
-  const currentLabel = forbidden ? '无权限' : preview ? `${nav.find(item => item.id === activeId)?.label || '通知中心'} · 视觉预览` : marketMatch ? '算力市场' : realPool ? '资源池' : realNotices ? '通知中心' : realQuota ? '配额管理' : realApprovals ? '配额审批' : realWallet ? (user.role === 'admin' ? '余额与对账' : '余额与账单') : user.role === 'admin' ? '运营概览' : '概览';
-  function go(id: string) { navigate(id === 'overview' || id === 'admin' ? ownPath : id === 'market' && user.role === 'student' ? '/student/market' : id === 'pool' && user.role === 'admin' ? '/admin/pool' : id === 'quota' && user.role === 'student' ? '/student/quota' : id === 'approvals' && user.role === 'admin' ? '/admin/approvals' : id === 'notifications' && user.role === 'student' ? '/student/notifications' : id === 'ledger' || id === 'billing' ? `${ownPath}/${id}` : `${ownPath}/preview/${id}`); }
+  const activeId = previewId || (configMatch ? 'market' : realInstances ? 'instances' : marketMatch ? 'market' : realPool ? 'pool' : realNotices ? 'notifications' : realQuota ? 'quota' : realApprovals ? 'approvals' : realWallet ? (user.role === 'admin' ? 'ledger' : 'billing') : user.role === 'admin' ? 'admin' : 'overview');
+  const currentLabel = forbidden ? '无权限' : preview ? `${nav.find(item => item.id === activeId)?.label || '通知中心'} · 视觉预览` : configMatch ? '资源选配' : realInstances ? '实例' : marketMatch ? '算力市场' : realPool ? '资源池' : realNotices ? '通知中心' : realQuota ? '配额管理' : realApprovals ? '配额审批' : realWallet ? (user.role === 'admin' ? '余额与对账' : '余额与账单') : user.role === 'admin' ? '运营概览' : '概览';
+  function go(id: string) { navigate(id === 'overview' || id === 'admin' ? ownPath : id === 'market' && user.role === 'student' ? '/student/market' : id === 'instances' && internalRental && user.role === 'student' ? '/student/instances' : id === 'pool' && user.role === 'admin' ? '/admin/pool' : id === 'quota' && user.role === 'student' ? '/student/quota' : id === 'approvals' && user.role === 'admin' ? '/admin/approvals' : id === 'notifications' && user.role === 'student' ? '/student/notifications' : id === 'ledger' || id === 'billing' ? `${ownPath}/${id}` : `${ownPath}/preview/${id}`); }
   if (preview) return <div className="isolated-preview">
     <header className="isolated-preview-bar"><div><strong tabIndex={-1}>视觉预览 · V4 示例</strong><span>所有数值和操作只在隔离原型中模拟，不读取或写入当前账号的业务数据。</span></div><div className="isolated-preview-actions"><Button ref={helpTrigger} onClick={() => setHelpOpen(true)}>预览说明</Button><Button aria-label="切换浅色或深色主题" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}><Icon name={theme === 'light' ? 'moon' : 'sun'}/></Button><Button variant="primary" onClick={() => navigate(ownPath)}>返回正式首页</Button></div></header>
     <iframe key={`${user.role}-${activeId}-${theme}`} className="isolated-preview-frame" title={`${currentLabel} · 隔离原型`} sandbox="allow-scripts" src={`/visual-preview.html?role=${user.role}&page=${encodeURIComponent(activeId)}&theme=${theme}`}/>
@@ -292,7 +297,7 @@ function App() {
     <div className="main"><div className="topbar"><div className="topbar-leading"><button ref={mobileTrigger} className="icon-btn mobile-toggle" aria-label="打开导航" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}><Icon name="menu"/></button><span className="crumb">GRIDLINE <span className="crumb-divider">/</span> {workspaceName} <span className="crumb-divider">/</span> <b>{currentLabel}</b></span></div><div className="top-actions"><span className="balance-chip">{user.role === 'admin' ? '模拟资源池 · 运营视图' : `模拟余额 · ${balanceError ? '读取失败' : balanceMinor === null ? '读取中' : `${money(balanceMinor)} 币`}`}</span><button className="icon-btn icon-wrap" aria-label="通知中心" onClick={() => go('notifications')}><Icon name="bell"/></button><button className="icon-btn" aria-label="切换浅色或深色主题" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}><Icon name={theme === 'light' ? 'moon' : 'sun'}/></button><span className="role-btn" aria-label={`当前角色：${user.role === 'admin' ? '管理员' : '学生'}`}>{user.role === 'admin' ? '管理员视图' : '学生视图'} <span aria-hidden="true">⌄</span></span></div></div>
       <main className="workspace" id="content">
         {forbidden ? <><div className="page-head"><div><div className="eyebrow">ACCESS / 权限</div><h1 tabIndex={-1}>无权访问此页面</h1><p>你的账号不具备此工作区的访问权限。</p></div></div><section className="permission" role="alert"><Button variant="primary" onClick={() => navigate(ownPath)}>返回我的工作区</Button></section></> : <>
-          {marketMatch ? <MarketPage serverId={marketMatch[1]} onServer={id => navigate(`/student/market/${id}`)} onBack={() => navigate('/student/market')}/> : realPool ? <PoolPage csrfToken={csrfToken}/> : realQuota ? <QuotaPage csrfToken={csrfToken}/> : realApprovals ? <ApprovalsPage csrfToken={csrfToken}/> : realNotices ? <PriceNoticesPage onServer={id => navigate(`/student/market/${id}`)}/> : realWallet ? <WalletPage admin={user.role === 'admin'} csrfToken={csrfToken} balanceMinor={balanceMinor} balanceError={balanceError} refresh={() => setBalanceVersion(v => v + 1)}/> : activeId === 'overview' && user.role === 'student' ? <StudentHome preview={false} go={go} balanceMinor={balanceMinor} quota={quotaSummary}/> : <AdminHome preview={false} go={go}/>}
+          {configMatch ? <RentalConfigPage key={`${user.id}:${configMatch[1]}`} userId={user.id} serverId={configMatch[1]} csrfToken={csrfToken} onBack={() => navigate(`/student/market/${configMatch[1]}`)} onResult={() => { setBalanceVersion(v => v+1);navigate('/student/instances'); }}/> : realInstances ? <RentalsPage userId={user.id} csrfToken={csrfToken} onMarket={() => navigate('/student/market')}/> : marketMatch ? <MarketPage serverId={marketMatch[1]} onServer={id => navigate(`/student/market/${id}`)} onBack={() => navigate('/student/market')} onConfigure={internalRental ? id => navigate(`/student/market/${id}/configure`) : undefined}/> : realPool ? <PoolPage csrfToken={csrfToken}/> : realQuota ? <QuotaPage csrfToken={csrfToken}/> : realApprovals ? <ApprovalsPage csrfToken={csrfToken}/> : realNotices ? <PriceNoticesPage onServer={id => navigate(`/student/market/${id}`)}/> : realWallet ? <WalletPage admin={user.role === 'admin'} csrfToken={csrfToken} balanceMinor={balanceMinor} balanceError={balanceError} refresh={() => setBalanceVersion(v => v + 1)}/> : activeId === 'overview' && user.role === 'student' ? <StudentHome preview={false} go={go} balanceMinor={balanceMinor} quota={quotaSummary}/> : <AdminHome preview={false} go={go}/>}
         </>}
         {error && <p className="notice bad" role="alert">{error}</p>}
       </main>

@@ -12,6 +12,6 @@
 
 `visual-evidence/story-2-3/react-over-limit-light-1280.png` 与 `v4-over-limit-light-1280.png`：同视口浅色配额页。正式页用已确认占用夹具呈现超额警示和 0 可新增；V4 只含原型固定占用，因此差异是必要的服务端业务提示。没有正式购买页面或入口，此 Story 不冒称购买链视觉验收。
 
-## 待 Story 3.2 的明确接口边界
+## Story 3.2 真实购买链补验
 
-购买事务必须先与审批共用账户锁，再按全局锁序锁定并构造真实 Rental 未结束且已确认权益快照，调用本策略后在同事务占用与提交；日租目标完整区间由日租购买者提供。当前只有测试注入快照，没有 Rental 权威表或真实购买事务；3.2 必须针对该集成重测并复核锁序。高风险不同上下文代理发现的未来接入说明歧义已修正，其余检查通过，详见 `epic-2-independent-review.md`；人工审核待执行。
+Epic 3 的 `rental_purchase` 已在同一数据库事务调用与审批共用的 `quota_lock_account`，锁定服务器与实际 Rental 权益后，以 `quota_current_grant` 和未结束 Rental 的权威 GPU 占用重验成交时刻的可购买额度，并与容量、资金预留和订单一起提交或回滚。它在 SQL 内实现小时购买的等价校验，**没有直接调用** TypeScript 的 `checkGpuAddition`；该策略仍供其原有日租区间规则与测试使用。跨服务器同账户并发的专项结果及独立评审结论以 Story 3.2 的最终验收记录为准。日租尚未开放成交，不能据此宣称其真实购买链已接通。原 Epic 2 人工审核状态不变，详见 `epic-2-independent-review.md`。

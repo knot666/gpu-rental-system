@@ -1,0 +1,119 @@
+import { createHash } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import { setTimeout } from 'node:timers/promises';
+import type { Identity } from '@gridline/contracts';
+import { AuthError } from '../auth/auth.service';
+import { DbService } from '../db/db.service';
+
+const digest = (input: string) => createHash('sha256').update(input).digest();
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const keyValid = (key: unknown): key is string => typeof key === 'string' && /^[\x21-\x7e]{8,128}$/.test(key);
+function student(identity: Identity) {
+  if (identity.role !== 'student') throw new AuthError(403, 'FORBIDDEN', '仅学生可操作本人租借');
+}
+function translated(error: unknown): never {
+  const e = error as { code?: string; message?: string };
+  if (e.code === '23505') throw new AuthError(409, 'IDEMPOTENCY_CONFLICT', '幂等键已用于不同请求');
+  if (e.code === 'P0003' && e.message === 'GPU 配额不足') throw new AuthError(409, 'GPU_QUOTA_EXCEEDED', e.message);
+  if (e.code === 'P0003') throw new AuthError(409, 'RESELECT_REQUIRED', e.message || '购买条件已变化');
+  if (e.code === 'P0002') throw new AuthError(404, 'NOT_FOUND', e.message || '对象不存在');
+  if (e.code === '42501') throw new AuthError(403, 'FORBIDDEN', '无权操作');
+  if (e.code === '22023') throw new AuthError(400, 'INVALID_INPUT', e.message || '参数无效');
+  if (e.code === '40001' || e.code === '40P01') throw new AuthError(409, 'RETRY_REQUIRED', '临近租借状态持续变化，请稍后重试');
+  throw error;
+}
+@Injectable()
+export class RentalService {
+  constructor(private readonly db: DbService) {}
+  private async retry<T>(execute:()=>Promise<T>):Promise<T> {
+    for(let attempt=0;;attempt++)try{return await execute();}
+    catch(error){if(attempt>=2||!['40P01','40001'].includes((error as {code?:string}).code??''))throw error;
+      await setTimeout(20*(attempt+1));}
+  }
+  async incidents(user:Identity) {
+    if(user.role!=='admin')throw new AuthError(403,'FORBIDDEN','仅管理员可查看账务责任事件');
+    const rows=await this.db.query<{rental_incident_read:unknown}>('SELECT rental_incident_read($1)',[user.id]);
+    return {incidents:rows.rows.map(row=>row.rental_incident_read)};
+  }
+  async incidentAction(user:Identity,id:string,action:'ack'|'retry',input:unknown) {
+    if(user.role!=='admin')throw new AuthError(403,'FORBIDDEN','仅管理员可处置账务责任事件');
+    if(!uuid.test(id)||!input||typeof input!=='object'||typeof (input as {reason?:unknown}).reason!=='string'||
+      ((input as {reason:string}).reason.trim().length<4||(input as {reason:string}).reason.trim().length>500))
+      throw new AuthError(400,'INVALID_INPUT','事件和处置说明无效');
+    try { const result=await this.retry(()=>this.db.query<{result:unknown}>(`SELECT rental_incident_${action}($1,$2,$3) AS result`,
+      [user.id,id,(input as {reason:string}).reason]));return result.rows[0].result; }
+    catch(error){translated(error);}
+  }
+  async quote(user: Identity, server: string, query: Record<string, string>) {
+    student(user);
+    const spec = this.spec(query);
+    try {
+      const result = await this.db.query<{ rental_quote: unknown }>(
+        'SELECT rental_quote($1,$2,$3,$4,$5,$6)',[user.id,server,...spec]);
+      return result.rows[0].rental_quote;
+    } catch (error) { translated(error); }
+  }
+  private spec(input: Record<string, unknown>): [number, number, number, number] {
+    const dimensions = ['gpu','cpu','memoryGiB','storageGiB'] as const;
+    return dimensions.map(name => {
+      const raw = input[name];
+      const value = typeof raw === 'string' && /^[1-9]\d*$/.test(raw) ? Number(raw) : raw;
+      if (!Number.isSafeInteger(value) || Number(value) < 1 || Number(value) > 1000000) {
+        throw new AuthError(400,'INVALID_INPUT',`${name} 必须为正整数`);
+      }
+      return Number(value);
+    }) as [number, number, number, number];
+  }
+  async purchase(user: Identity, input: unknown, key: unknown) {
+    student(user);
+    if (process.env.ENABLE_INTERNAL_RENTAL !== 'true') throw new AuthError(403,'RENTAL_NOT_OPEN','小时租借仅在隔离内部验收环境开放');
+    if (!keyValid(key) || !input || typeof input !== 'object' || Array.isArray(input)) throw new AuthError(400,'INVALID_INPUT','购买输入或幂等键无效');
+    const body = input as Record<string, unknown>;
+    if (body.mode !== 'hour' || typeof body.serverId !== 'string' || !/^[a-z][a-z0-9-]{1,31}$/.test(body.serverId) ||
+      typeof body.priceVersionId !== 'string' || !/^[1-9]\d{0,15}$/.test(body.priceVersionId) ||
+      typeof body.templateVersionId !== 'string' || !/^[1-9]\d{0,15}$/.test(body.templateVersionId)) {
+      throw new AuthError(400,'INVALID_INPUT','仅小时 GPU 可成交，须确认报价版本');
+    }
+    const [gpu,cpu,memory,storage] = this.spec(body);
+    const request = { mode:'hour',serverId:body.serverId,gpu,cpu,memoryGiB:memory,storageGiB:storage,
+      priceVersionId:body.priceVersionId,templateVersionId:body.templateVersionId };
+    try {
+      const result = await this.retry(()=>this.db.query<{ rental_purchase: unknown }>(
+        'SELECT rental_purchase($1,$2,$3,$4,$5,$6,$7::bigint,$8::bigint,$9,$10)',
+        [user.id,body.serverId,gpu,cpu,memory,storage,body.priceVersionId,body.templateVersionId,digest(key),digest(JSON.stringify(request))]));
+      return result.rows[0].rental_purchase;
+    } catch (error) { translated(error); }
+  }
+  async purchaseResult(user: Identity, key: unknown) {
+    student(user);
+    if (!keyValid(key)) throw new AuthError(400,'INVALID_INPUT','幂等键无效');
+    const result = await this.db.query<{ result: unknown }>('SELECT rental_purchase_result($1,$2) AS result',[user.id,digest(key)]);
+    if (result.rows[0]?.result == null) throw new AuthError(404,'NOT_FOUND','尚无已提交结果，请使用原键重试');
+    return result.rows[0].result;
+  }
+  async list(user: Identity, id?: string) {
+    student(user);
+    if (id && !uuid.test(id)) throw new AuthError(404,'NOT_FOUND','订单不存在');
+    const rows = await this.db.query<{ rental_read: unknown }>('SELECT rental_read($1,$2) AS rental_read',[user.id,id ?? null]);
+    if (id && !rows.rowCount) throw new AuthError(404,'NOT_FOUND','订单不存在');
+    return id ? rows.rows[0].rental_read : { rentals: rows.rows.map(row => row.rental_read) };
+  }
+  async endResult(user: Identity,key: unknown) {
+    student(user);if(!keyValid(key))throw new AuthError(400,'INVALID_INPUT','幂等键无效');
+    const row=await this.db.query<{result:unknown}>('SELECT rental_end_result($1,$2) AS result',[user.id,digest(key)]);
+    if(row.rows[0]?.result==null)throw new AuthError(404,'NOT_FOUND','尚无已提交结束结果');
+    return row.rows[0].result;
+  }
+  async end(user: Identity, id: string,input:unknown,key:unknown) {
+    student(user);
+    if (!uuid.test(id)) throw new AuthError(404,'NOT_FOUND','订单不存在');
+    if(!keyValid(key)||!input||typeof input!=='object'||Array.isArray(input))throw new AuthError(400,'INVALID_INPUT','结束输入或幂等键无效');
+    const reason=(input as {reason?:unknown}).reason??'shutdown';
+    if(reason!=='shutdown'&&reason!=='terminate')throw new AuthError(400,'INVALID_INPUT','结束原因无效');
+    try {
+      const rows = await this.retry(()=>this.db.query<{ rental_advance: unknown }>('SELECT rental_end_request($1,$2,$3,$4,$5) AS rental_advance',
+        [user.id,id,reason,digest(key),digest(JSON.stringify({userId:user.id,id,reason}))]));
+      return rows.rows[0].rental_advance;
+    } catch (error) { translated(error); }
+  }
+}

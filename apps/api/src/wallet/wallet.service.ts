@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import { setTimeout } from 'node:timers/promises';
 import type { Identity } from '@gridline/contracts';
 import { AuthError, AuthService } from '../auth/auth.service';
 import { DbService } from '../db/db.service';
 
-type Kind = 'initial_grant' | 'reversal';
+type Kind = 'initial_grant' | 'reversal' | 'rental_charge';
 interface Posted { id: string; kind: Kind; targetUserId: string; amountMinor: string; balanceBeforeMinor: string; balanceAfterMinor: string; occurredAt: Date; reason: string; actorUserId: string; originalTransactionId: string | null }
 const hash = (text: string) => createHash('sha256').update(text).digest();
 const invalid = () => new AuthError(400, 'INVALID_INPUT', '金额、学生、原因或幂等键无效');
@@ -29,20 +30,29 @@ export class WalletService {
 
   async balance(user: Identity, ownerId: string) {
     if (user.id !== ownerId) throw new AuthError(403, 'FORBIDDEN', '无权查看其他用户的钱包');
-    const account = await this.db.query<{ balance_minor: string }>('SELECT balance_minor FROM wallet_accounts WHERE user_id=$1', [ownerId]);
-    return { userId: ownerId, balanceMinor: account.rows[0]?.balance_minor ?? '0' };
+    const account = await this.db.query<{ balance_minor: string; reserved_minor: string; spent_minor: string }>(`SELECT a.balance_minor,a.reserved_minor,
+      (SELECT coalesce(sum(t.amount_minor),0)::text FROM wallet_transactions t WHERE t.target_user_id=a.user_id AND t.kind='rental_charge') AS spent_minor
+      FROM wallet_accounts a WHERE a.user_id=$1`, [ownerId]);
+    const total = BigInt(account.rows[0]?.balance_minor ?? '0'), reserved = BigInt(account.rows[0]?.reserved_minor ?? '0');
+    return { userId: ownerId, balanceMinor: total.toString(),reservedMinor:reserved.toString(),availableMinor:(total-reserved).toString(),spentMinor:account.rows[0]?.spent_minor??'0' };
   }
 
   async ownRecords(user: Identity, cursor?: string) {
     const after = cursorParts(cursor);
-    const rows = await this.db.query<{ id: string; kind: Kind; amount_minor: string; reason: string; occurred_at: Date; cursor_at: string; original_transaction_id: string | null }>(
-      `SELECT t.id,t.kind,e.amount_minor,t.reason,t.occurred_at,t.original_transaction_id,
+    const rows = await this.db.query<{ id: string; kind: Kind; amount_minor: string; reason: string; occurred_at: Date; cursor_at: string; original_transaction_id: string | null; rental_id: string | null }>(
+      `SELECT t.id,t.kind,e.amount_minor,t.reason,t.occurred_at,t.original_transaction_id,t.rental_id,
          to_char(t.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
        FROM wallet_entries e JOIN wallet_transactions t ON t.id=e.transaction_id
        WHERE e.side='wallet' AND e.user_id=$1 AND ($2::timestamptz IS NULL OR (t.occurred_at,t.id)<($2::timestamptz,$3::uuid))
        ORDER BY t.occurred_at DESC,t.id DESC LIMIT 51`, [user.id, after?.[0] ?? null, after?.[1] ?? null]);
     return { records: rows.rows.slice(0, 50).map(row => ({ id: row.id, kind: row.kind, amountMinor: row.amount_minor,
-      reason: row.reason, occurredAt: row.occurred_at, originalTransactionId: row.original_transaction_id })), nextCursor: nextCursor(rows.rows) };
+      reason: row.reason, occurredAt: row.occurred_at, originalTransactionId: row.original_transaction_id, rentalId: row.rental_id })), nextCursor: nextCursor(rows.rows) };
+  }
+
+  async reservationEvents(user: Identity) {
+    const result = await this.db.query<{ event: { id:string; rentalId:string; deltaMinor:string; occurredAt:Date; reason:string } }>(
+      'SELECT rental_reservation_history($1) AS event', [user.id]);
+    return { events: result.rows.map(row => row.event) };
   }
 
   async records(user: Identity, cursor?: string) {
@@ -50,18 +60,18 @@ export class WalletService {
     const after = cursorParts(cursor);
     const result = await this.db.query<{
       id: string; kind: Kind; target_user_id: string; actor_user_id: string; amount_minor: string;
-      balance_before_minor: string; balance_after_minor: string; reason: string; occurred_at: Date; cursor_at: string; original_transaction_id: string | null; email: string;
+      balance_before_minor: string; balance_after_minor: string; reason: string; occurred_at: Date; cursor_at: string; original_transaction_id: string | null; email: string; rental_id: string | null;
     }>(`SELECT t.id,t.kind,t.target_user_id,t.actor_user_id,t.amount_minor,a.balance_before_minor,
-       a.balance_after_minor,t.reason,t.occurred_at,t.original_transaction_id,u.email,
+       a.balance_after_minor,t.reason,t.occurred_at,t.original_transaction_id,t.rental_id,u.email,
        to_char(t.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
        FROM wallet_transactions t JOIN wallet_audit a ON a.transaction_id=t.id
        JOIN auth_users u ON u.id=t.target_user_id
        WHERE $1::timestamptz IS NULL OR (t.occurred_at,t.id)<($1::timestamptz,$2::uuid)
        ORDER BY t.occurred_at DESC,t.id DESC LIMIT 51`, [after?.[0] ?? null, after?.[1] ?? null]);
     return { records: result.rows.slice(0, 50).map(row => ({ id: row.id, kind: row.kind, targetUserId: row.target_user_id,
-      targetEmail: row.email, actorUserId: row.actor_user_id, amountMinor: row.kind === 'reversal' ? `-${row.amount_minor}` : row.amount_minor,
+      targetEmail: row.email, actorUserId: row.actor_user_id, amountMinor: row.kind !== 'initial_grant' ? `-${row.amount_minor}` : row.amount_minor,
       balanceBeforeMinor: row.balance_before_minor, balanceAfterMinor: row.balance_after_minor,
-      reason: row.reason, occurredAt: row.occurred_at, originalTransactionId: row.original_transaction_id })), nextCursor: nextCursor(result.rows) };
+      reason: row.reason, occurredAt: row.occurred_at, originalTransactionId: row.original_transaction_id, rentalId: row.rental_id })), nextCursor: nextCursor(result.rows) };
   }
 
   async recipients(user: Identity, search: unknown) {
@@ -74,7 +84,7 @@ export class WalletService {
     return { recipients: result.rows };
   }
 
-  async post(user: Identity, body: unknown, key: unknown, requestId: string, kind: Kind) {
+  async post(user: Identity, body: unknown, key: unknown, requestId: string, kind: 'initial_grant' | 'reversal') {
     this.auth.assertAdmin(user);
     const input = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
     const targetUserId = input.targetUserId;
@@ -91,6 +101,27 @@ export class WalletService {
     const normalizedOriginal = kind === 'reversal' ? (originalTransactionId as string).toLowerCase() : null;
     const keyHash = hash(key);
     const requestHash = hash(JSON.stringify({ kind, actorUserId: user.id, input }));
+    if (kind === 'reversal') {
+      // 已提交请求优先按原幂等响应重放；后来发生的待核不能改写旧请求的结果。
+      const committed = await this.db.query<{ request_hash: Buffer; result: Posted }>(
+        'SELECT request_hash,result FROM wallet_idempotency WHERE key_hash=$1', [keyHash]);
+      if (committed.rowCount) return this.replay(committed.rows[0], requestHash);
+      // 单独提交临近租借的续保/待核：后续冲正失败也不能回滚已经确认的权益保护。
+      // 此处先走配额账户、服务器、租借、钱包的领域锁序，下面的冲正事务才锁钱包。
+      let prepared: { rows: { allowed: boolean }[] } | undefined;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          prepared = await this.db.query<{ allowed: boolean }>(
+            'SELECT rental_prepare_wallet_spend($1) AS allowed', [normalizedTarget]);
+          break;
+        } catch (error) {
+          if (!['40001','40P01'].includes((error as {code?:string}).code ?? '')) throw error;
+          if (attempt === 2) throw new AuthError(409, 'BILLING_RETRY_REQUIRED', '临近租借状态持续变化，请稍后重试冲正');
+          await setTimeout(20 * (attempt + 1));
+        }
+      }
+      if (!prepared?.rows[0]?.allowed) throw new AuthError(409, 'BILLING_PENDING', '账务待核，暂缓冲正');
+    }
     return this.db.transaction(async client => {
       // 先抢占全局幂等键，再锁目标用户行和钱包；冲突请求会等待胜者提交。
       const prior = await client.query<{ request_hash: Buffer; result: Posted }>(
@@ -105,7 +136,7 @@ export class WalletService {
       const target = await client.query<{ eligible: boolean }>('SELECT wallet_lock_student($1) AS eligible', [normalizedTarget]);
       if (!target.rows[0]?.eligible) throw new AuthError(404, 'NOT_FOUND', '学生账号不存在');
       await client.query('INSERT INTO wallet_accounts(user_id) VALUES ($1) ON CONFLICT DO NOTHING', [normalizedTarget]);
-      const wallet = await client.query<{ balance_minor: string; last_sequence: string }>('SELECT balance_minor,last_sequence FROM wallet_accounts WHERE user_id=$1 FOR UPDATE', [normalizedTarget]);
+      const wallet = await client.query<{ balance_minor: string; reserved_minor: string; last_sequence: string }>('SELECT balance_minor,reserved_minor,last_sequence FROM wallet_accounts WHERE user_id=$1 FOR UPDATE', [normalizedTarget]);
       const before = BigInt(wallet.rows[0].balance_minor);
       const amount = BigInt(amountMinor);
       if (kind === 'reversal') {
@@ -116,7 +147,11 @@ export class WalletService {
         if (reversed.rowCount) throw new AuthError(409, 'ALREADY_REVERSED', '这笔发放已冲正');
       }
       const after = kind === 'initial_grant' ? before + amount : before - amount;
-      if (after < 0n) throw new AuthError(422, 'INSUFFICIENT_BALANCE', '余额不足，无法冲正');
+      if (after < BigInt(wallet.rows[0].reserved_minor)) throw new AuthError(422, 'INSUFFICIENT_BALANCE', '可用余额不足，无法冲正');
+      if (kind === 'reversal') {
+        const due = await client.query<{ allowed: boolean }>('SELECT rental_wallet_spend_allowed($1) AS allowed',[normalizedTarget]);
+        if (!due.rows[0].allowed) throw new AuthError(409,'BILLING_PENDING','请先处理临近或逾期订单，暂缓减少余额');
+      }
       if (after > 9223372036854775807n) throw invalid();
       const id = randomUUID();
       const at = (await client.query<{ at: Date }>('SELECT clock_timestamp() AS at')).rows[0].at;
