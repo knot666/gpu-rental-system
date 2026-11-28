@@ -7,3 +7,11 @@ coverage/
 *.log
 .DS_Store
 _bmad/config.user.toml
+.cache/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.db
+*.sqlite
+*.sqlite3
+*.dump
