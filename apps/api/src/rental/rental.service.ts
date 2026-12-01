@@ -113,6 +113,29 @@ export class RentalService {
     if (id && !rows.rowCount) throw new AuthError(404,'NOT_FOUND','订单不存在');
     return id ? rows.rows[0].rental_read : { rentals: rows.rows.map(row => row.rental_read) };
   }
+  async switchRuntime(user: Identity, id: string, input: unknown, key: unknown) {
+    student(user);
+    if (!uuid.test(id)) throw new AuthError(404, 'NOT_FOUND', '订单不存在');
+    if (process.env.ENABLE_INTERNAL_RENTAL !== 'true' || process.env.ENABLE_INTERNAL_DAILY_RENTAL !== 'true') {
+      throw new AuthError(403, 'RENTAL_NOT_OPEN', '日租仅在单独启用的内部验收环境开放');
+    }
+    if (!keyValid(key) || !input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new AuthError(400, 'INVALID_INPUT', '运行态切换输入或幂等键无效');
+    }
+    const { runState, runtimeVersion } = input as { runState?: unknown; runtimeVersion?: unknown };
+    if ((runState !== 'gpu_running' && runState !== 'cpu_running' && runState !== 'stopped') ||
+      typeof runtimeVersion !== 'string' || !/^[1-9]\d{0,18}$/.test(runtimeVersion) ||
+      BigInt(runtimeVersion) > 9223372036854775807n) {
+      throw new AuthError(400, 'INVALID_INPUT', '运行状态或版本无效');
+    }
+    const request = digest(JSON.stringify({ id, runState, runtimeVersion }));
+    try {
+      const { rows } = await this.retry(() => this.db.query<{ result: unknown }>(
+        'SELECT rental_switch_runtime($1,$2,$3,$4::bigint,$5,$6) AS result',
+        [user.id, id, runState, runtimeVersion, digest(key), request]));
+      return rows[0].result;
+    } catch (error) { translated(error); }
+  }
   async endResult(user: Identity,key: unknown) {
     student(user);if(!keyValid(key))throw new AuthError(400,'INVALID_INPUT','幂等键无效');
     const row=await this.db.query<{result:unknown}>('SELECT rental_end_result($1,$2) AS result',[user.id,digest(key)]);

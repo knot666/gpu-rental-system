@@ -33,7 +33,7 @@ async function freePort() {
   });
 }
 
-async function pair(page, proto, view, theme = 'light') {
+async function pair(page, proto, view, theme = 'light', output = evidence) {
   if (await page.locator('html').getAttribute('data-theme') !== theme) {
     await page.getByRole('button', { name:'切换浅色或深色主题' }).click();
   }
@@ -46,7 +46,7 @@ async function pair(page, proto, view, theme = 'light') {
     assert.equal(await target.evaluate(() => globalThis.innerHeight), height);
     await target.evaluate(() => globalThis.scrollTo(0,0));
     await target.mouse.move(1,1);
-    await target.screenshot({ path:resolve(evidence, `${prefix}-${view}-${theme}-${width}x${height}.png`), animations:'disabled' });
+    await target.screenshot({ path:resolve(output, `${prefix}-${view}-${theme}-${width}x${height}.png`), animations:'disabled' });
   }
 }
 
@@ -192,6 +192,103 @@ test('Chrome 日租两日成交、实例与钱包，以及同条件 V4 对照', 
         (SELECT count(*)::int FROM wallet_transactions WHERE rental_id=$2 AND kind='daily_prepay') AS prepayments
       FROM wallet_accounts w JOIN rental_allocations a ON a.rental_id=$2 WHERE w.user_id=$1`,[studentId,receipt.id])).rows[0];
     assert.deepEqual(state, { balance_minor:String(165000n-BigInt(receipt.prepaidMinor)), reserved_minor:'0', active:true,blocks:2,prepayments:1 });
+  } finally {
+    await context.close();
+    await admin.close();
+  }
+});
+
+
+test('Chrome 日租三态、关机取消、权益保留和 V4 同条件对照', { timeout:60000 }, async () => {
+  const context = await browser.newContext({ viewport:{ width,height }, locale:'zh-CN', timezoneId:'Asia/Shanghai' });
+  const page = await context.newPage(), proto = await context.newPage();
+  const admin = await browser.newPage();
+  const output = resolve('_bmad-output/implementation-artifacts/visual-evidence/story-4-2');
+  const accountId = randomUUID(), address = 'daily.runtime@example.test', salt = randomBytes(32);
+  const hash = scryptSync(password, salt, 64, { N:16384,r:8,p:1,maxmem:64*1024*1024 });
+  const encoded = ['scrypt',16384,8,1,salt.toString('base64'),hash.toString('base64')].join('$');
+  try {
+    await mkdir(output, { recursive:true });
+    await pool.query('INSERT INTO auth_users(id,email,password_hash) VALUES($1,$2,$3)',[accountId,address,encoded]);
+    await pool.query("INSERT INTO auth_user_roles(user_id,role) VALUES($1,'student')",[accountId]);
+    await signIn(admin,'daily.admin@example.test','管理员工作区');
+    const grantStatus = await admin.evaluate(async id => {
+      const auth = await (await fetch('/api/v1/auth/me')).json();
+      const response = await fetch('/api/v1/admin/wallet/grants', {
+        method:'POST', headers:{ 'X-CSRF-Token':auth.csrfToken,'Content-Type':'application/json','Idempotency-Key':globalThis.crypto.randomUUID() },
+        body:JSON.stringify({ targetUserId:id, amountMinor:'165000', reason:'Story 4.2 合成账号视觉验收' }),
+      });
+      return response.status;
+    },accountId);
+    assert.equal(grantStatus,201);
+    await signIn(page,address,'学生工作区');
+    const bought = await page.evaluate(async () => {
+      const auth = await (await fetch('/api/v1/auth/me')).json();
+      const details = { serverId:'s01',mode:'day',days:2,gpu:1,cpu:8,memoryGiB:32,storageGiB:100 };
+      const query = new globalThis.URLSearchParams(details);
+      const quote = await (await fetch('/api/v1/student/rentals/quote/s01?' + query)).json();
+      const result = await fetch('/api/v1/student/rentals',{
+        method:'POST',headers:{'X-CSRF-Token':auth.csrfToken,'Content-Type':'application/json','Idempotency-Key':globalThis.crypto.randomUUID()},
+        body:JSON.stringify({ ...details,priceVersionId:quote.priceVersionId,templateVersionId:quote.templateVersionId }),
+      });
+      return { status:result.status,receipt:await result.json() };
+    });
+    assert.equal(bought.status,201,JSON.stringify(bought.receipt));
+
+    await page.goto(`${origin}/student/instances`);
+    const row = page.locator('.v3-instance-row').filter({ hasText:bought.receipt.instanceId.slice(0,8) });
+    await row.getByText('有卡运行',{exact:true}).waitFor();
+    await proto.goto(pathToFileURL(prototype).toString());
+    await proto.locator('[data-go="instances"]').first().click();
+    const prototypeRow = proto.locator('.v3-instance-row').filter({ hasText:'i-2407' });
+    await prototypeRow.locator('[data-action="quick-cpu"]').click();
+    await row.getByRole('button',{name:'切换无卡',exact:true}).click();
+    await row.getByText('无卡运行',{exact:true}).waitFor();
+    await row.locator('.v3-status.cpu').waitFor();
+    await row.getByText('1 张 GPU 权益',{exact:true}).waitFor();
+    await pair(page,proto,'cpu-list','light',output);
+
+    let runtimeWrites = 0;
+    page.on('request', request => {
+      if (request.method()==='POST' && request.url().endsWith('/runtime')) runtimeWrites++;
+    });
+    await row.getByRole('button',{name:'关机',exact:true}).click();
+    const confirm = page.getByRole('alertdialog',{name:'确认关闭日租实例？'});
+    await confirm.getByText(/仍占用 1 张 GPU.*8 核 CPU.*32 GiB 内存.*100 GiB 存储及 GPU 配额，日费不变/).waitFor();
+    await confirm.getByText(/原租期截止/).waitFor();
+    await prototypeRow.locator('[data-action="quick-shutdown"]').click();
+    const prototypeConfirm = proto.getByRole('dialog',{name:'确认关机'});
+    await prototypeConfirm.waitFor();
+    await pair(page,proto,'shutdown-confirmation','light',output);
+    await confirm.getByRole('button',{name:'取消',exact:true}).click();
+    await confirm.waitFor({state:'hidden'});
+    assert.equal(runtimeWrites,0);
+    await row.getByText('无卡运行',{exact:true}).waitFor();
+    await prototypeConfirm.getByRole('button',{name:'确认关机',exact:true}).click();
+    await row.getByRole('button',{name:'关机',exact:true}).click();
+    await confirm.getByRole('button',{name:'确认关机',exact:true}).click();
+    await row.getByText('已关机',{exact:true}).waitFor();
+    await row.locator('.v3-status.off').waitFor();
+    assert.equal(runtimeWrites,1);
+    await row.getByText('1 张 GPU 权益',{exact:true}).waitFor();
+    await pair(page,proto,'stopped-list','light',output);
+
+    await row.getByRole('button',{name:'详情 ↗',exact:true}).click();
+    await prototypeRow.locator('[data-action="detail"]').click();
+    const detail = page.locator('.v3-side-action');
+    await detail.getByText('已关机',{exact:true}).waitFor();
+    await detail.getByText('8 核 CPU / 32 GiB 内存 / 100 GiB 存储',{exact:true}).waitFor();
+    await detail.getByText('1 张 · 日租',{exact:true}).waitFor();
+    await detail.getByText('租期截止',{exact:true}).waitFor();
+    await pair(page,proto,'stopped-detail','light',output);
+    await pair(page,proto,'stopped-detail','dark',output);
+    await detail.getByRole('button',{name:'有卡开机',exact:true}).click();
+    await detail.getByText('有卡运行',{exact:true}).waitFor();
+    const actual = await (await page.request.get(origin + '/api/v1/student/rentals/' + bought.receipt.id)).json();
+    assert.equal(actual.runState,'gpu_running');
+    assert.equal(actual.runtimeVersion,'4');
+    assert.equal(actual.prepaidMinor,bought.receipt.prepaidMinor);
+    assert.equal(actual.scheduledEndAt,bought.receipt.scheduledEndAt);
   } finally {
     await context.close();
     await admin.close();

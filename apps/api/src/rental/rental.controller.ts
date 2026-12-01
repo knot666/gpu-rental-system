@@ -18,6 +18,9 @@ export class RentalController {
   }
   @Get() list(@Req() req: AuthRequest) { return this.rental.list(req.identity!); }
   @Get(':id') detail(@Req() req: AuthRequest,@Param('id') id: string) { return this.rental.list(req.identity!,id); }
+  @Post(':id/runtime') switchRuntime(@Req() req: AuthRequest, @Param('id') id: string, @Body() body: unknown, @Headers('idempotency-key') key: string) {
+    return this.rental.switchRuntime(req.identity!, id, body, key);
+  }
   @Post(':id/end') end(@Req() req: AuthRequest,@Param('id') id: string,@Body() body: unknown,@Headers('idempotency-key') key: string) {
     return this.rental.end(req.identity!,id,body,key);
   }

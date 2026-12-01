@@ -275,3 +275,143 @@ test('日租与小时并发抢最后一张卡，只允许一个有效订单', as
   const state = await pool.query("SELECT gpu_total,gpu_occupied FROM server_capacity WHERE id='s01'");
   assert.equal(state.rows[0].gpu_total, state.rows[0].gpu_occupied);
 });
+
+
+async function rentalRuntimeSnapshot(rentalId) {
+  const { rows } = await pool.query(`
+    SELECT r.id,r.status,r.entitlement_version,r.scheduled_end_at,r.daily_price,r.day_count,r.prepaid_minor,
+      i.run_state,i.runtime_version,i.data_state,i.data_version,
+      a.active,a.gpu,a.cpu,a.memory_gib,a.storage_gib,
+      s.gpu_occupied,s.cpu_occupied,s.memory_gib_occupied,s.storage_gib_occupied,
+      w.balance_minor,w.reserved_minor,rental_booked_gpu(r.user_id,clock_timestamp()) AS quota_occupied,
+      (SELECT count(*) FROM wallet_transactions WHERE rental_id=r.id) AS transaction_count,
+      (SELECT count(*) FROM rental_day_recognition_entries WHERE rental_id=r.id) AS recognition_count
+    FROM hourly_rentals r JOIN rental_instances i ON i.id=r.instance_id
+    JOIN rental_allocations a ON a.rental_id=r.id JOIN server_capacity s ON s.id=r.server_id
+    JOIN wallet_accounts w ON w.user_id=r.user_id WHERE r.id=$1`, [rentalId]);
+  const { run_state, runtime_version, ...invariants } = rows[0];
+  return { runState:run_state, runtimeVersion:runtime_version, invariants };
+}
+
+test('日租三态切换、幂等和旧版本并发，不改变占用、配额、账务或截止', async () => {
+  const student = await createAccount('student', 10000000);
+  const purchase = await call(path, student, (await quote(student, 's03', 2)).body);
+  assert.equal(purchase.status, 201, JSON.stringify(purchase.body));
+  const rentalId = purchase.body.id;
+  const resource = path + '/' + rentalId;
+  const start = await rentalRuntimeSnapshot(rentalId);
+  assert.equal(start.runState, 'gpu_running');
+  assert.equal(start.runtimeVersion, '1');
+
+  const firstKey = randomUUID();
+  const firstBody = { runState:'cpu_running', runtimeVersion:'1' };
+  const results = await Promise.all([
+    call(resource + '/runtime', student, firstBody, firstKey),
+    call(resource + '/runtime', student, firstBody, firstKey),
+  ]);
+  assert.equal(results[0].status, 201);
+  assert.deepEqual(results[1], results[0]);
+  assert.equal(results[0].body.runState, 'cpu_running');
+  assert.equal((await call(resource, student)).body.runtimeVersion, '2');
+  assert.equal((await call(resource + '/runtime', student, { ...firstBody, runState:'stopped' }, firstKey)).body.code, 'IDEMPOTENCY_CONFLICT');
+  assert.equal((await call(resource + '/runtime', student, { ...firstBody, runState:'stopped' })).status, 409);
+  assert.deepEqual((await rentalRuntimeSnapshot(rentalId)).invariants, start.invariants);
+
+  const stopped = await call(resource + '/runtime', student, { runState:'stopped', runtimeVersion:'2' });
+  assert.equal(stopped.status, 201);
+  assert.equal(stopped.body.runState, 'stopped');
+  assert.match(stopped.body.scheduledEndAt, /T/);
+  assert.deepEqual((await rentalRuntimeSnapshot(rentalId)).invariants, start.invariants);
+
+  const next = await Promise.all([
+    call(resource + '/runtime', student, { runState:'gpu_running', runtimeVersion:'3' }),
+    call(resource + '/runtime', student, { runState:'cpu_running', runtimeVersion:'3' }),
+  ]);
+  assert.deepEqual(next.map(response => response.status).sort(), [201,409]);
+  const actual = (await call(resource, student)).body;
+  if (actual.runState === 'cpu_running') {
+    assert.equal((await call(resource + '/runtime', student, { runState:'gpu_running', runtimeVersion:'4' })).status, 201);
+  }
+  const final = await rentalRuntimeSnapshot(rentalId);
+  assert.equal(final.runState, 'gpu_running');
+  assert.deepEqual(final.invariants, start.invariants);
+  assert.deepEqual((await call(resource + '/runtime', student, firstBody, firstKey)).body, results[0].body);
+  const events = await pool.query("SELECT detail FROM rental_audit WHERE event='runtime_switch' AND rental_id=$1 ORDER BY occurred_at", [rentalId]);
+  assert.deepEqual(events.rows.map(row => row.detail.runtimeVersion),
+    actual.runState === 'gpu_running' ? ['2','3','4'] : ['2','3','4','5']);
+});
+
+test('日租切换只允许有效本人订单，锁等待跨截止拒绝，空闲日租不会进入小时处理', async () => {
+  const student = await createAccount('student', 10000000);
+  const outsider = await createAccount('student', 10000000);
+  await pool.query("UPDATE server_capacity SET gpu_total=greatest(gpu_total,gpu_occupied+2) WHERE id='s03'");
+  const terms = (await quote(student, 's03', 1)).body;
+  const purchased = await call(path, student, terms);
+  assert.equal(purchased.status, 201, JSON.stringify(purchased.body));
+  const rentalId = purchased.body.id;
+  const body = { runState:'cpu_running', runtimeVersion:'1' };
+  const resource = path + '/' + rentalId + '/runtime';
+  assert.equal((await call(resource, outsider, body)).status, 404);
+  assert.equal((await call(resource, admin, body)).status, 403);
+  assert.equal((await call(resource, student, { ...body, runtimeVersion:'9223372036854775808' })).status, 400);
+  assert.equal((await call(resource, student, { ...body, runState:'invalid' })).status, 400);
+  process.env.ENABLE_INTERNAL_DAILY_RENTAL = 'false';
+  try { assert.equal((await call(resource, student, body)).status, 403); }
+  finally { process.env.ENABLE_INTERNAL_DAILY_RENTAL = 'true'; }
+  await assert.rejects(runtime.query('SELECT * FROM rental_runtime_operations'), /permission denied/);
+  await assert.rejects(runtime.query("UPDATE rental_instances SET run_state='stopped' WHERE user_id=$1", [student.id]), /permission denied/);
+
+  const spec = { ...terms };
+  delete spec.days;
+  const hour = await call(path, outsider, { ...spec, mode:'hour' });
+  assert.equal(hour.status, 201, JSON.stringify(hour.body));
+  const hourSwitch = await call(path + '/' + hour.body.id + '/runtime', outsider, body);
+  assert.equal(hourSwitch.status, 409);
+  assert.match(hourSwitch.body.message, /仅日租/);
+
+  // 调整测试订单的时间，不改变应用时钟或生产数据。测试截止点附近的真实锁等待。
+  const fixture = await pool.connect();
+  try {
+    await fixture.query('BEGIN');
+    await fixture.query('ALTER TABLE hourly_rentals DISABLE TRIGGER rental_day_terms_no_update');
+    await fixture.query(`WITH cutoff AS (SELECT clock_timestamp() + interval '3 seconds' AS at)
+      UPDATE hourly_rentals r SET starts_at=cutoff.at-interval '24 hours', scheduled_end_at=cutoff.at,
+        paid_through=cutoff.at, accounted_through=cutoff.at-interval '24 hours'
+      FROM cutoff WHERE r.id=$1`, [rentalId]);
+    await fixture.query('ALTER TABLE hourly_rentals ENABLE TRIGGER rental_day_terms_no_update');
+    await fixture.query('COMMIT');
+  } finally { await fixture.query('ROLLBACK'); fixture.release(); }
+  const original = await rentalRuntimeSnapshot(rentalId);
+  const { rows: [aged] } = await pool.query(`SELECT starts_at < clock_timestamp()-interval '5 hours' AS long_running,
+    scheduled_end_at > clock_timestamp() AS in_term FROM hourly_rentals WHERE id=$1`, [rentalId]);
+  assert.deepEqual(aged, {long_running:true,in_term:true});
+  const dailyClaims = await pool.query('SELECT id FROM rental_due_ids(100)');
+  assert.equal(dailyClaims.rows.some(row => row.id===rentalId), false);
+  const lock = await pool.connect();
+  let switching;
+  try {
+    await lock.query('BEGIN');
+    await lock.query('SELECT quota_lock_account($1)', [student.id]);
+    switching = call(resource, student, body);
+    let blocked = false;
+    for (let i=0; i<75 && !blocked; i++) {
+      blocked = (await pool.query(`SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+        AND wait_event_type='Lock' AND query LIKE 'SELECT rental_switch_runtime(%'`)).rowCount > 0;
+      if (!blocked) await setTimeout(20);
+    }
+    assert.equal(blocked, true);
+    await lock.query(`SELECT pg_sleep(greatest(extract(epoch FROM scheduled_end_at-clock_timestamp()),0)::double precision+0.03)
+      FROM hourly_rentals WHERE id=$1`, [rentalId]);
+    await lock.query('COMMIT');
+  } finally { await lock.query('ROLLBACK'); lock.release(); }
+  const expired = await switching;
+  assert.equal(expired.status, 409);
+  assert.match(expired.body.message, /不在有效日租期/);
+  assert.equal((await rentalRuntimeSnapshot(rentalId)).runState, original.runState);
+  assert.equal((await rentalRuntimeSnapshot(rentalId)).runtimeVersion, '1');
+  assert.deepEqual((await call(resource, student, body)).body.code, 'RESELECT_REQUIRED');
+  assert.deepEqual((await pool.query("SELECT count(*)::int AS count FROM rental_audit WHERE rental_id=$1 AND event='runtime_switch'", [rentalId])).rows, [{count:0}]);
+  assert.equal((await pool.query('SELECT active FROM rental_allocations WHERE rental_id=$1', [rentalId])).rows[0].active, true);
+  const due = await pool.query('SELECT id FROM rental_due_ids(100)');
+  assert.equal(due.rows.some(row => row.id===rentalId), false);
+});
