@@ -136,6 +136,15 @@ export class RentalService {
       return rows[0].result;
     } catch (error) { translated(error); }
   }
+  async dailyEndQuote(user: Identity, id: string) {
+    student(user);
+    if (!uuid.test(id)) throw new AuthError(404, 'NOT_FOUND', '订单不存在');
+    try {
+      const { rows } = await this.db.query<{ result: unknown }>(
+        'SELECT rental_day_end_quote($1,$2) AS result', [user.id,id]);
+      return rows[0].result;
+    } catch (error) { translated(error); }
+  }
   async endResult(user: Identity,key: unknown) {
     student(user);if(!keyValid(key))throw new AuthError(400,'INVALID_INPUT','幂等键无效');
     const row=await this.db.query<{result:unknown}>('SELECT rental_end_result($1,$2) AS result',[user.id,digest(key)]);

@@ -47,7 +47,7 @@ function dialogFocusables(dialog: HTMLElement) {
     getComputedStyle(element).visibility === 'visible' && !element.closest('[inert], [aria-hidden="true"]'));
 }
 
-export function ConfirmDialog({ open, title, children, confirmLabel, onConfirm, onCancel, danger = false, busy = false }: { open: boolean; title: string; children: ReactNode; confirmLabel: string; onConfirm: () => void; onCancel: () => void; danger?: boolean; busy?: boolean }) {
+export function ConfirmDialog({ open, title, children, confirmLabel, onConfirm, onCancel, danger = false, busy = false, confirmDisabled = false }: { open: boolean; title: string; children: ReactNode; confirmLabel: string; onConfirm: () => void; onCancel: () => void; danger?: boolean; busy?: boolean; confirmDisabled?: boolean }) {
   const titleId = useId();
   const descriptionId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -77,7 +77,7 @@ export function ConfirmDialog({ open, title, children, confirmLabel, onConfirm, 
   if (!open) return null;
   return <div className="modal-cover"><div ref={dialogRef} className="modal" role="alertdialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={descriptionId} tabIndex={-1}>
     <h2 id={titleId}>{title}</h2><div id={descriptionId} className="gl-dialog-body">{children}</div>
-    <div className="modal-footer"><Button onClick={onCancel} disabled={busy}>取消</Button><Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm} loading={busy}>{confirmLabel}</Button></div>
+    <div className="modal-footer"><Button onClick={onCancel} disabled={busy}>取消</Button><Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm} loading={busy} disabled={confirmDisabled}>{confirmLabel}</Button></div>
   </div></div>;
 }
 

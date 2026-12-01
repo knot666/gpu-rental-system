@@ -10,7 +10,7 @@ export async function runRentalWorkerOnce(connectionString: string, limit = 100,
     for (const row of due.rows) {
       if (signal?.aborted) break;
       try {
-        const result = await pool.query<{ result: { status: string } }>('SELECT rental_recover($1) AS result',[row.id]);
+        const result = await pool.query<{ result: { status: string } }>('SELECT rental_process_due($1) AS result',[row.id]);
         results.push({ id: row.id, status: result.rows[0].result.status });
       } catch (error) {
         console.error('租借任务处理失败',row.id,error);

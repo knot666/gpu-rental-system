@@ -13,12 +13,13 @@ const input = new URL(source);
 assert.match(input.pathname, /^\/[a-z0-9_]+_test$/);
 const dbName = 'gridline_daily_' + randomBytes(6).toString('hex') + '_test';
 const runtimeRole = 'gridline_daily_' + randomBytes(6).toString('hex');
+const workerRole = runtimeRole + '_worker';
 const password = 'DailyTest-' + randomBytes(16).toString('hex');
 const origin = 'http://localhost:5173';
 const hashPassword = promisify(scrypt);
 const dimensions = { gpu: 1, cpu: 1, memoryGiB: 1, storageGiB: 1 };
 
-let maintenance, pool, runtime, app, base, admin;
+let maintenance, pool, runtime, workerConnectionString, app, base, admin;
 
 async function login(email) {
   const csrf = await fetch(base + '/api/v1/auth/csrf');
@@ -60,7 +61,7 @@ async function createAccount(role, balance = 0) {
     });
     assert.equal(grant.status, 201, JSON.stringify(grant.body));
   }
-  return { id, ...session };
+  return { id, email, ...session };
 }
 
 before(async () => {
@@ -75,6 +76,11 @@ before(async () => {
   const secret = randomBytes(32).toString('hex');
   await pool.query("CREATE ROLE " + runtimeRole + " LOGIN PASSWORD '" + secret + "'");
   await pool.query('GRANT gridline_runtime TO ' + runtimeRole);
+  await pool.query("CREATE ROLE " + workerRole + " LOGIN PASSWORD '" + secret + "'");
+  await pool.query('GRANT gridline_rental_worker TO ' + workerRole);
+  url.username = workerRole;
+  url.password = secret;
+  workerConnectionString = url.href;
   url.username = runtimeRole;
   url.password = secret;
   runtime = new pg.Pool({ connectionString: url.href });
@@ -95,7 +101,7 @@ after(async () => {
   await pool?.end();
   if (maintenance) {
     await maintenance.query('DROP DATABASE IF EXISTS ' + dbName + ' WITH (FORCE)');
-    await maintenance.query('DROP ROLE IF EXISTS ' + runtimeRole);
+    await maintenance.query('DROP ROLE IF EXISTS ' + runtimeRole + ', ' + workerRole);
     await maintenance.end();
   }
 });
@@ -174,7 +180,7 @@ test('两日按连续 24h 成交：日块价格和总预扣可对账，原键重
   const detail = (await call(path + '/' + rid, student)).body;
   assert.equal(detail.scheduledEndAt, order.body.scheduledEndAt);
   assert.equal(detail.dayCount, 2);
-  assert.equal((await call(path + '/' + rid + '/end', student, { reason:'terminate' })).status, 409);
+  assert.equal((await call(path + '/' + rid + '/end', student, { reason:'shutdown' })).status, 409);
   await assert.rejects(pool.query('UPDATE hourly_rentals SET gpu=2 WHERE id=$1', [rid]), /日租成交日块及四维规格不可改写/);
   await assert.rejects(pool.query('UPDATE rental_day_blocks SET amount_minor=0 WHERE rental_id=$1', [rid]));
   await assert.rejects(runtime.query('SELECT * FROM rental_day_blocks'), /permission denied/);
@@ -413,5 +419,186 @@ test('日租切换只允许有效本人订单，锁等待跨截止拒绝，空�
   assert.deepEqual((await pool.query("SELECT count(*)::int AS count FROM rental_audit WHERE rental_id=$1 AND event='runtime_switch'", [rentalId])).rows, [{count:0}]);
   assert.equal((await pool.query('SELECT active FROM rental_allocations WHERE rental_id=$1', [rentalId])).rows[0].active, true);
   const due = await pool.query('SELECT id FROM rental_due_ids(100)');
-  assert.equal(due.rows.some(row => row.id===rentalId), false);
+  assert.equal(due.rows.some(row => row.id===rentalId), true);
+});
+
+async function shiftDailyOrder(rentalId, offset) {
+  const fixture = await pool.connect();
+  try {
+    await fixture.query('BEGIN');
+    await fixture.query('ALTER TABLE hourly_rentals DISABLE TRIGGER rental_day_terms_no_update');
+    await fixture.query('ALTER TABLE rental_day_blocks DISABLE TRIGGER rental_day_blocks_immutable');
+    await fixture.query('ALTER TABLE rental_day_recognition_entries DISABLE TRIGGER rental_day_recognition_immutable');
+    await fixture.query('ALTER TABLE wallet_transactions DISABLE TRIGGER wallet_transactions_immutable');
+    await fixture.query('ALTER TABLE wallet_audit DISABLE TRIGGER wallet_audit_immutable');
+    await fixture.query(`UPDATE hourly_rentals SET starts_at=starts_at+$2::interval,
+      scheduled_end_at=scheduled_end_at+$2::interval, paid_through=paid_through+$2::interval,
+      accounted_through=accounted_through+$2::interval WHERE id=$1`, [rentalId,offset]);
+    await fixture.query(`UPDATE rental_day_blocks SET starts_at=starts_at+$2::interval,
+      ends_at=ends_at+$2::interval WHERE rental_id=$1`, [rentalId,offset]);
+    await fixture.query(`UPDATE rental_day_recognition_entries SET occurred_at=occurred_at+$2::interval
+      WHERE rental_id=$1`, [rentalId,offset]);
+    await fixture.query('ALTER TABLE hourly_rentals ENABLE TRIGGER rental_day_terms_no_update');
+    await fixture.query(`UPDATE wallet_transactions SET occurred_at=occurred_at+$2::interval
+      WHERE rental_id=$1 AND kind='daily_prepay'`,[rentalId,offset]);
+    await fixture.query(`UPDATE wallet_audit a SET occurred_at=t.occurred_at FROM wallet_transactions t
+      WHERE a.transaction_id=t.id AND t.rental_id=$1 AND t.kind='daily_prepay'`,[rentalId]);
+    await fixture.query('ALTER TABLE wallet_transactions ENABLE TRIGGER wallet_transactions_immutable');
+    await fixture.query('ALTER TABLE wallet_audit ENABLE TRIGGER wallet_audit_immutable');
+    await fixture.query('ALTER TABLE rental_day_blocks ENABLE TRIGGER rental_day_blocks_immutable');
+    await fixture.query('ALTER TABLE rental_day_recognition_entries ENABLE TRIGGER rental_day_recognition_immutable');
+    await fixture.query('COMMIT');
+  } finally { await fixture.query('ROLLBACK'); fixture.release(); }
+}
+
+async function createDaily(student, days, serverId='s03', spec=dimensions) {
+  const { body } = await quote(student, serverId, days, spec);
+  const order = await call(path, student, body);
+  assert.equal(order.status, 201, JSON.stringify(order.body));
+  return order.body;
+}
+
+async function frozenAmounts(id) {
+  return (await pool.query('SELECT amount_minor FROM rental_day_blocks WHERE rental_id=$1 ORDER BY day_index', [id]))
+    .rows.map(row => BigInt(row.amount_minor));
+}
+
+async function settlementState(id) {
+  const { rows: [state] } = await pool.query(`SELECT r.status,r.end_reason,r.ended_at,r.posted_minor,r.refunded_minor,
+    i.run_state,i.data_state,i.retained_until,a.active, u.occupied_gpu, w.balance_minor,w.reserved_minor,
+    c.gpu_occupied,c.cpu_occupied,c.memory_gib_occupied,c.storage_gib_occupied,
+    (SELECT count(*)::int FROM rental_audit WHERE rental_id=r.id AND event='end') AS ends,
+    (SELECT count(*)::int FROM wallet_transactions WHERE rental_id=r.id AND kind='daily_refund') AS refunds
+    FROM hourly_rentals r JOIN rental_instances i ON i.id=r.instance_id JOIN rental_allocations a ON a.rental_id=r.id
+    JOIN server_capacity c ON c.id=r.server_id JOIN student_gpu_usage u ON u.user_id=r.user_id
+    JOIN wallet_accounts w ON w.user_id=r.user_id WHERE r.id=$1`, [id]);
+  return state;
+}
+
+test('日租退租按冻结日块退款，冲突/重放只结算一次，失败时全部回滚',async () => {
+  const student=await createAccount('student',10000000);
+  const outsider=await createAccount('student',10000000);
+  await pool.query("UPDATE server_capacity SET gpu_total=gpu_occupied+4 WHERE id='s03'");
+  const order=await createDaily(student,3);
+  const id=order.id, detail=path+'/'+id, key=randomUUID();
+  const [first,second,third]=await frozenAmounts(id);
+  await shiftDailyOrder(id,'-25 hours');
+  const aging=await pool.query("SELECT rental_process_due($1) AS result",[id]);
+  assert.equal(aging.rows[0].result.status,'active');
+  const expectedPosted=(first+second).toString(), expectedRefund=third.toString();
+  assert.equal((await call(detail+'/end-quote',outsider)).status,404);
+  assert.equal((await call(detail+'/end-quote',admin)).status,403);
+  assert.equal((await call(detail+'/end',outsider,{ reason:'terminate' })).status,404);
+  const preview=await call(detail+'/end-quote',student);
+  assert.equal(preview.status,200);
+  assert.equal(preview.body.unstartedDays,1);
+  assert.equal(preview.body.refundedMinor,expectedRefund);
+  assert.equal(preview.body.postedMinor,expectedPosted);
+  const before=await settlementState(id);
+
+  await pool.query(`CREATE FUNCTION reject_test_refund() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'injected refund failure'; END $$;
+    CREATE TRIGGER reject_test_refund BEFORE INSERT ON wallet_transactions FOR EACH ROW
+    WHEN(NEW.kind='daily_refund') EXECUTE FUNCTION reject_test_refund()`);
+  try {
+    assert.equal((await call(detail+'/end',student,{ reason:'terminate' },key)).status,500);
+    assert.deepEqual(await settlementState(id),before);
+  } finally {
+    await pool.query('DROP TRIGGER reject_test_refund ON wallet_transactions; DROP FUNCTION reject_test_refund()');
+  }
+
+  const results=await Promise.all([key,key,randomUUID()].map(operation=>call(detail+'/end',student,{ reason:'terminate' },operation)));
+  for (const end of results) {
+    assert.equal(end.status,201,JSON.stringify(end.body));
+    assert.deepEqual(end.body,results[0].body);
+  }
+  assert.equal(results[0].body.reason,'terminate');
+  assert.equal(results[0].body.refundedMinor,expectedRefund);
+  assert.deepEqual((await call(path+'/end-result?key='+key,student)).body,results[0].body);
+  assert.equal((await call(detail+'/end',student,{ reason:'shutdown' },key)).status,409);
+  const ended=await settlementState(id);
+  assert.equal(ended.ended_at.getTime()+360*3600000,ended.retained_until.getTime());
+  assert.deepEqual(ended, {
+    ...before, status:'ended',end_reason:'terminate',ended_at:ended.ended_at,posted_minor:expectedPosted,
+    refunded_minor:expectedRefund,run_state:'stopped',data_state:'retained',retained_until:ended.retained_until,
+    active:false,occupied_gpu:before.occupied_gpu-1,balance_minor:(BigInt(before.balance_minor)+third).toString(),
+    gpu_occupied:before.gpu_occupied-1,cpu_occupied:before.cpu_occupied-1,memory_gib_occupied:before.memory_gib_occupied-1,
+    ends:1,refunds:1,
+  });
+  const ledger=(await pool.query(`SELECT w.amount_minor AS wallet,p.amount_minor AS platform,i.result->>'platformAccount' AS bucket
+    FROM wallet_transactions t JOIN wallet_entries w ON w.transaction_id=t.id AND w.side='wallet'
+    JOIN wallet_entries p ON p.transaction_id=t.id AND p.side='platform'
+    JOIN wallet_idempotency i ON i.transaction_id=t.id
+    WHERE t.rental_id=$1 AND t.kind='daily_refund'`,[id])).rows;
+  assert.deepEqual(ledger,[{ wallet:expectedRefund,platform:(-third).toString(),bucket:'deferred' }]);
+  const history=(await call('/wallet/me/records',student)).body.records;
+  assert.equal(history.filter(row=>row.kind==='daily_refund' && row.rentalId===id).length,1);
+  assert.equal((await call(detail,student)).body.refundedMinor,expectedRefund);
+});
+
+test('退租恰逢第二日开始时退第二日及之后，Worker 重复也不认列已退日块', async () => {
+  const student=await createAccount('student',10000000);
+  const order=await createDaily(student,3);
+  const [first,second,third]=await frozenAmounts(order.id);
+  const result=await pool.query(`SELECT rental_settle_day_locked(r,r.user_id,b.starts_at) AS receipt
+    FROM hourly_rentals r JOIN rental_day_blocks b ON b.rental_id=r.id AND b.day_index=2 WHERE r.id=$1`,[order.id]);
+  assert.equal(result.rows[0].receipt.postedMinor,first.toString());
+  assert.equal(result.rows[0].receipt.refundedMinor,(second+third).toString());
+  assert.equal((await pool.query('SELECT rental_process_due($1) AS receipt',[order.id])).rows[0].receipt.status,'ended');
+  assert.equal((await settlementState(order.id)).refunds,1);
+});
+
+test('真实 Worker 到期结清已停用用户的全部日块，重复任务保持原截止和存储',async () => {
+  const student=await createAccount('student',10000000);
+  const order=await createDaily(student,3);
+  await shiftDailyOrder(order.id,'-73 hours');
+  const cutoff=(await call(path+'/'+order.id,student)).body.scheduledEndAt;
+  const before=await settlementState(order.id);
+  await pool.query('UPDATE auth_users SET disabled_at=clock_timestamp() WHERE id=$1',[student.id]);
+  assert.equal((await call(path+'/'+order.id+'/end',student,{ reason:'terminate' })).status,401);
+  await assert.rejects(runtime.query('SELECT rental_lock_existing_quota_account($1)',[student.id]),/permission denied/);
+  const { runRentalWorkerOnce }=await import('../apps/api/dist/worker/rental-worker.js');
+  assert.equal((await runRentalWorkerOnce(workerConnectionString)).find(row=>row.id===order.id)?.status,'ended');
+  assert.equal((await runRentalWorkerOnce(workerConnectionString)).some(row=>row.id===order.id),false);
+  const ended=await settlementState(order.id);
+  assert.deepEqual(ended,{
+    ...before,status:'ended',end_reason:'expired',ended_at:new Date(cutoff),posted_minor:order.prepaidMinor,
+    run_state:'stopped',data_state:'retained',retained_until:new Date(Date.parse(cutoff)+360*3600000),
+    active:false,occupied_gpu:before.occupied_gpu-1,gpu_occupied:before.gpu_occupied-1,
+    cpu_occupied:before.cpu_occupied-1,memory_gib_occupied:before.memory_gib_occupied-1,ends:1,
+  });
+  await pool.query('UPDATE auth_users SET disabled_at=NULL WHERE id=$1',[student.id]);
+  Object.assign(student,await login(student.email));
+  const late=await call(path+'/'+order.id+'/end',student,{ reason:'terminate' });
+  assert.equal(late.body.reason,'expired');
+  assert.equal(late.body.endedAt,cutoff);
+});
+
+test('Worker 离线及旧业主撤角色时，售罄报价与新购仍可原子交接',async () => {
+  const owner=await createAccount('student',10000000);
+  const buyer=await createAccount('student',10000000);
+  // 隔离测试库仅留一张可供新购 GPU，并把 CPU 和内存总量也压到同样边界。
+  await pool.query(`UPDATE server_capacity SET gpu_total=gpu_occupied+1,cpu_total=cpu_occupied+1,
+    memory_gib_total=memory_gib_occupied+1 WHERE id='s02'`);
+  const due=await createDaily(owner,1,'s02');
+  await shiftDailyOrder(due.id,'-25 hours');
+  await pool.query("DELETE FROM auth_user_roles WHERE user_id=$1 AND role='student'",[owner.id]);
+  const before=await settlementState(due.id);
+  const { body,snapshot }=await quote(buyer,'s02',1);
+  assert.deepEqual({gpu:snapshot.available.gpu,cpu:snapshot.available.cpu,memoryGiB:snapshot.available.memoryGiB},
+    {gpu:1,cpu:1,memoryGiB:1});
+  assert.equal((await quote(buyer,'s02',1,{ ...dimensions,storageGiB:snapshot.available.storageGiB+1 })).snapshot.available.storageGiB,
+    snapshot.available.storageGiB);
+  const key=randomUUID();
+  const rejected=await call(path,buyer,{ ...body,storageGiB:snapshot.available.storageGiB+1 },key);
+  assert.equal(rejected.status,409);
+  assert.deepEqual(await settlementState(due.id),before);
+  const bought=await call(path,buyer,body,key);
+  assert.equal(bought.status,201,JSON.stringify(bought.body));
+  const after=await settlementState(due.id);
+  assert.equal(after.status,'ended');
+  assert.equal(after.end_reason,'expired');
+  assert.equal(after.refunds,0);
+  assert.equal(after.gpu_occupied,before.gpu_occupied);
+  assert.equal(after.storage_gib_occupied,before.storage_gib_occupied+1);
 });

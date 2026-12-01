@@ -294,3 +294,99 @@ test('Chrome 日租三态、关机取消、权益保留和 V4 同条件对照', 
     await admin.close();
   }
 });
+
+test('Chrome 日租退租预估、取消、确认、保留数据与退款流水，对照 V4', { timeout:60000 }, async () => {
+  const context = await browser.newContext({ viewport:{ width,height }, locale:'zh-CN', timezoneId:'Asia/Shanghai' });
+  const page = await context.newPage(), proto = await context.newPage(), admin = await browser.newPage();
+  const output = resolve('_bmad-output/implementation-artifacts/visual-evidence/story-4-3');
+  const accountId = randomUUID(), address = 'daily.terminate@example.test', salt = randomBytes(32);
+  const hash = scryptSync(password,salt,64,{ N:16384,r:8,p:1,maxmem:64*1024*1024 });
+  const encoded = ['scrypt',16384,8,1,salt.toString('base64'),hash.toString('base64')].join('$');
+  try {
+    await mkdir(output,{ recursive:true });
+    await pool.query('INSERT INTO auth_users(id,email,password_hash) VALUES($1,$2,$3)',[accountId,address,encoded]);
+    await pool.query("INSERT INTO auth_user_roles(user_id,role) VALUES($1,'student')",[accountId]);
+    await signIn(admin,'daily.admin@example.test','管理员工作区');
+    const grant = await admin.evaluate(async id => {
+      const auth = await (await fetch('/api/v1/auth/me')).json();
+      return (await fetch('/api/v1/admin/wallet/grants',{
+        method:'POST',headers:{ 'X-CSRF-Token':auth.csrfToken,'Content-Type':'application/json','Idempotency-Key':globalThis.crypto.randomUUID() },
+        body:JSON.stringify({ targetUserId:id,amountMinor:'165000',reason:'Story 4.3 合成账号视觉验收' }),
+      })).status;
+    },accountId);
+    assert.equal(grant,201);
+    await signIn(page,address,'学生工作区');
+    const bought = await page.evaluate(async () => {
+      const auth = await (await fetch('/api/v1/auth/me')).json();
+      const details = { serverId:'s01',mode:'day',days:2,gpu:1,cpu:8,memoryGiB:32,storageGiB:100 };
+      const quote = await (await fetch('/api/v1/student/rentals/quote/s01?' + new globalThis.URLSearchParams(details))).json();
+      const result = await fetch('/api/v1/student/rentals',{
+        method:'POST',headers:{ 'X-CSRF-Token':auth.csrfToken,'Content-Type':'application/json','Idempotency-Key':globalThis.crypto.randomUUID() },
+        body:JSON.stringify({ ...details,priceVersionId:quote.priceVersionId,templateVersionId:quote.templateVersionId }),
+      });
+      return { status:result.status,receipt:await result.json() };
+    });
+    assert.equal(bought.status,201,JSON.stringify(bought.receipt));
+    const id = bought.receipt.id;
+    await page.goto(origin+'/student/instances');
+    const row = page.locator('.v3-instance-row').filter({ hasText:bought.receipt.instanceId.slice(0,8) });
+    await row.getByRole('button',{name:'详情 ↗',exact:true}).click();
+    const detail = page.locator('.v3-side-action');
+    await detail.getByText('有卡运行',{exact:true}).waitFor();
+
+    await proto.goto(pathToFileURL(prototype).toString());
+    await proto.locator('[data-go="market"]').first().click();
+    await proto.locator('[data-action="select-server"][data-id="s01"]').first().click();
+    await proto.locator('[data-action="mode"][data-id="day"]').click();
+    await proto.locator('#days').fill('2');
+    await proto.locator('#days').dispatchEvent('change');
+    await proto.locator('[data-action="buy"]').click();
+    await proto.locator('[data-action="buy-confirm"]').click();
+    await proto.locator('.v3-side-action [data-action="terminate"]').click();
+
+    let writes = 0;
+    page.on('request',request=>{
+      if (request.method()==='POST' && request.url().endsWith('/'+id+'/end')) writes++;
+    });
+    await detail.getByRole('button',{name:'退租',exact:true}).click();
+    const modal = page.getByRole('alertdialog',{ name:'确认退租' });
+    const v4Modal = proto.getByRole('dialog',{ name:'确认退租' });
+    await modal.getByText(/预计 1 个未开始完整块/).waitFor();
+    await v4Modal.getByText(/未来 1 个未开始的完整块/).waitFor();
+    await modal.getByText(/免费保留 15×24 小时/).waitFor();
+    await pair(page,proto,'confirmation','light',output);
+    await modal.getByRole('button',{name:'取消',exact:true}).click();
+    await modal.waitFor({state:'hidden'});
+    assert.equal(writes,0);
+    await detail.getByText('有卡运行',{exact:true}).waitFor();
+
+    await detail.getByRole('button',{name:'退租',exact:true}).click();
+    await modal.getByRole('button',{name:'确认退租',exact:true}).click();
+    await v4Modal.getByRole('button',{name:'确认退租',exact:true}).click();
+    const receipt = page.getByRole('region',{ name:'结束结果清单' });
+    await receipt.getByText('退租退款',{exact:true}).waitFor();
+    await receipt.getByText('主动退租',{exact:true}).waitFor();
+    assert.equal(writes,1);
+    const api = await (await page.request.get(origin+'/api/v1/student/rentals/'+id)).json();
+    assert.equal(api.status,'ended');
+    assert.ok(BigInt(api.refundedMinor)>0);
+    assert.equal(Date.parse(api.retainedUntil)-Date.parse(api.endedAt),360*3600000);
+    await receipt.getByText((Number(api.refundedMinor)/100).toFixed(2)+' 币',{exact:true}).first().waitFor();
+    const expectedBalance = (165000-Number(bought.receipt.prepaidMinor)+Number(api.refundedMinor))/100;
+    await page.locator('.balance-chip').getByText('模拟余额 · '+expectedBalance.toFixed(2)+' 币',{exact:true}).waitFor();
+    await pair(page,proto,'retained','light',output);
+
+    await page.goto(origin+'/student/billing');
+    const ledger = page.getByRole('region',{ name:'我的模拟币流水' });
+    const refund = ledger.locator('.v3-ledger-row').filter({hasText:'按天 GPU 主动退租退款'});
+    await refund.getByText('+'+(Number(api.refundedMinor)/100).toFixed(2)+' 币',{exact:true}).waitFor();
+    assert.equal(await refund.count(),1);
+    await proto.locator('[data-go="billing"]').first().click();
+    await proto.getByRole('button',{name:/资金流水/}).click();
+    await proto.getByText('日租未开始日块退款',{exact:true}).waitFor();
+    await pair(page,proto,'refund','light',output);
+  } finally {
+    await context.close();
+    await admin.close();
+  }
+});

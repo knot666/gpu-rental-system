@@ -10,7 +10,7 @@ type Quote={serverId:string;serverName:string;gpuModel:string;gpu:number;cpu:num
 type RuntimeState = 'gpu_running' | 'cpu_running' | 'stopped';
 type RuntimePending = { key:string; rentalId:string; runState:RuntimeState; runtimeVersion:string };
 type Rental={id:string;serverId:string;serverName:string;gpuModel:string;instanceId:string;gpu:number;cpu:number;memoryGiB:number;storageGiB:number;status:'active'|'billing_pending'|'ended';
- runState:RuntimeState;runtimeVersion:string;dataState:string;retainedUntil:string|null;startsAt:string;endedAt:string|null;paidThrough:string;accountedThrough:string;postedMinor:string;reservedMinor:string;accruedCost:string|null;costSnapshotAt:string;estimatedHourlyPrice:string|null;mode?:'hour'|'day';scheduledEndAt?:string|null;dayCount?:number|null;dailyPrice?:string|null;prepaidMinor?:string|null;acceptedEndAt:string|null;billingPendingSince:string|null;endReason:string|null};
+ runState:RuntimeState;runtimeVersion:string;dataState:string;retainedUntil:string|null;startsAt:string;endedAt:string|null;paidThrough:string;accountedThrough:string;postedMinor:string;reservedMinor:string;accruedCost:string|null;costSnapshotAt:string;estimatedHourlyPrice:string|null;mode?:'hour'|'day';scheduledEndAt?:string|null;dayCount?:number|null;dailyPrice?:string|null;prepaidMinor?:string|null;acceptedEndAt:string|null;billingPendingSince:string|null;endReason:string|null;refundedMinor?:string|null};
 class RentalHttpError extends Error { constructor(public status:number,public code:string,message:string){super(message)} }
 const dayEstimate=(rate:string,days:number)=>{const [whole,fraction='']=rate.split('.');const units=BigInt(whole)*10000n+BigInt((fraction+'0000').slice(0,4));const cents=(units*BigInt(days)+50n)/100n;return `${cents/100n}.${(cents%100n).toString().padStart(2,'0')}`};
 const fmt=(at:string)=>new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium'}).format(new Date(at));
@@ -23,6 +23,7 @@ function instanceMarker(rental:Rental) {
 const displayPrice=(value:string)=>Number(value).toFixed(2);
 type PurchaseTerms = {serverId:string;gpu:number;cpu:number;memoryGiB:number;storageGiB:number;priceVersionId:string;templateVersionId:string};
 type PurchasePending = {key:string; body:PurchaseTerms & ({mode:'hour'} | {mode:'day';days:number})};
+type DailyEndQuote={refundedMinor:string;unstartedDays?:number;status:string};
 type EndPending={key:string;rentalId:string;reason:'shutdown'|'terminate'};
 const pendingStore=(userId:string,operation:'purchase'|'end'|'runtime')=>`gridline:rental:${userId}:${operation}`;
 function saved<T>(name:string):T|null {try{return JSON.parse(sessionStorage.getItem(name)??'null') as T|null}catch{return null}}
@@ -32,7 +33,7 @@ async function load<T>(url:string):Promise<T>{const response=await fetch(`/api/v
 async function post<T>(url:string,csrf:string,body:unknown,key?:string):Promise<T>{const response=await fetch(`/api/v1/student/rentals${url}`,{
  method:'POST',credentials:'same-origin',headers:{Origin:location.origin,'X-CSRF-Token':csrf,'Content-Type':'application/json',...(key?{'Idempotency-Key':key}:{})},body:JSON.stringify(body)});
  const data=await response.json();if(!response.ok)throw new RentalHttpError(response.status,data.code||'',data.message||'操作失败');return data as T}
-function EndReceipt({rental}:{rental:Rental|null}){if(!rental||rental.status!=='ended')return null;return <section className="notice good" aria-label="结束结果清单"><b>结束结果清单</b><div className="summary-row"><span>有效结束时刻</span><b>{rental.endedAt?fmt(rental.endedAt):'待刷新'}</b></div><div className="summary-row"><span>最终已记费用</span><b>{money(rental.postedMinor)} 币</b></div><div className="summary-row"><span>释放计算资源</span><b>{rental.gpu} 张 GPU / {rental.cpu} 核 CPU / {rental.memoryGiB} GiB 内存</b></div><div className="summary-row"><span>数据保留</span><b>{rental.storageGiB} GiB 至 {rental.retainedUntil?fmt(rental.retainedUntil):'待刷新'}</b></div><div className="summary-row"><span>结束原因</span><b>{rental.endReason==='terminate'?'主动退租':rental.endReason==='shutdown'?'确认关机':rental.endReason==='balance_insufficient'?'余额不足':rental.endReason??'—'}</b></div></section>}
+function EndReceipt({rental}:{rental:Rental|null}){if(!rental||rental.status!=='ended')return null;return <section className="notice good" aria-label="结束结果清单"><b>结束结果清单</b><div className="summary-row"><span>有效结束时刻</span><b>{rental.endedAt?fmt(rental.endedAt):'待刷新'}</b></div><div className="summary-row"><span>最终已记费用</span><b>{money(rental.postedMinor)} 币</b></div>{rental.mode==='day'&&<div className="summary-row"><span>退租退款</span><b>{money(rental.refundedMinor??'0')} 币</b></div>}<div className="summary-row"><span>释放计算资源与配额</span><b>{rental.gpu} 张 GPU / {rental.cpu} 核 CPU / {rental.memoryGiB} GiB 内存</b></div><div className="summary-row"><span>数据保留</span><b>{rental.storageGiB} GiB 至 {rental.retainedUntil?fmt(rental.retainedUntil):'待刷新'}</b></div><div className="summary-row"><span>结束原因</span><b>{rental.endReason==='expired'?'租期到期':rental.endReason==='terminate'?'主动退租':rental.endReason==='shutdown'?'确认关机':rental.endReason==='balance_insufficient'?'余额不足':rental.endReason??'—'}</b></div></section>}
 export function RentalConfigPage({userId,serverId,csrfToken,onBack,onResult}:{userId:string;serverId:string;csrfToken:string;onBack:()=>void;onResult:()=>void}){
  const [mode,setMode]=useState<Mode>('hour');const [days,setDays]=useState(1);const [dailyMax,setDailyMax]=useState(30);const [spec,setSpec]=useState({gpu:1,cpu:8,memoryGiB:32,storageGiB:100});
  const [quote,setQuote]=useState<Quote|null>(null);const [loading,setLoading]=useState(true);const [error,setError]=useState('');
@@ -113,10 +114,13 @@ function DailyRuntimeActions({ rental, disabled, change, detail = false }: {
  </>;
 }
 
-export function RentalsPage({userId,csrfToken,onMarket}:{userId:string;csrfToken:string;onMarket:()=>void}){
+export function RentalsPage({userId,csrfToken,onMarket,onBalanceChanged}:{userId:string;csrfToken:string;onMarket:()=>void;onBalanceChanged:()=>void}){
  const [rentals,setRentals]=useState<Rental[]|null>(null);const [error,setError]=useState('');const [version,setVersion]=useState(0);
  const [filter,setFilter]=useState('all');const [selected,setSelected]=useState<Rental|null>(null);const [detailId,setDetailId]=useState<string|null>(null);
  const [reason,setReason]=useState<'shutdown'|'terminate'>('shutdown');const [working,setWorking]=useState(false);const [result,setResult]=useState('');const [endReceipt,setEndReceipt]=useState<Rental|null>(null);
+ const [dailyEndQuote,setDailyEndQuote]=useState<DailyEndQuote|null>(null);
+ const [dailyEndQuoteError,setDailyEndQuoteError]=useState('');
+ const [dailyEndQuoteVersion,refreshDailyEndQuote]=useState(0);
  const [shutdown,setShutdown]=useState<Rental|null>(null);
  const runtimeStore=pendingStore(userId,'runtime');
  const [pendingRuntime,setPendingRuntime]=useState<RuntimePending|null>(()=>saved<RuntimePending>(runtimeStore));
@@ -175,32 +179,62 @@ export function RentalsPage({userId,csrfToken,onMarket}:{userId:string;csrfToken
       原租期截止 {shutdown.scheduledEndAt?fmt(shutdown.scheduledEndAt):'—'}（上海时间）。</div></>}
   </ConfirmDialog>
  </>;
- async function end(retry=false){if(!retry&&(!selected||unresolvedEnd))return;
+ useEffect(()=>{
+  if(selected?.mode!=='day') return;
+  let active=true;
+  setDailyEndQuote(null);
+  setDailyEndQuoteError('');
+  void load<DailyEndQuote>(`/${selected.id}/end-quote`).then(quote=>{
+   if(active)setDailyEndQuote(quote);
+  }).catch(cause=>{if(active)setDailyEndQuoteError(cause.message)});
+  return ()=>{active=false};
+ },[selected,dailyEndQuoteVersion]);
+ function selectDailyEnd(rental:Rental) {
+  setDailyEndQuote(null);
+  setDailyEndQuoteError('');
+  setReason('terminate');
+  setSelected(rental);
+ }
+ async function end(retry=false){if(!retry&&(!selected||unresolvedEnd||(selected.mode==='day'&&!dailyEndQuote)))return;
   const item=retry?unresolvedEnd:selected?{key:crypto.randomUUID(),rentalId:selected.id,reason}:null;if(!item)return;
   sessionStorage.setItem(endStore,JSON.stringify(item));setUnresolvedEnd(item);setWorking(true);
   try{const found=await load<{status:string}>(`/end-result?key=${encodeURIComponent(item.key)}`).catch(()=>null);
    const response=found?.status?found:await post<{status:string}>(`/${item.rentalId}/end`,csrfToken,{reason:item.reason},item.key);
-   sessionStorage.removeItem(endStore);setUnresolvedEnd(null);setSelected(null);setResult(response.status==='billing_pending'?'退租待核：已受理结束请求，资源和权益暂保留，恢复后按受理时刻核账。':'结束已确认：计算资源和 GPU 配额已释放，实例数据按规则免费保留。');if(response.status==='ended')try{setEndReceipt(await load<Rental>(`/${item.rentalId}`))}catch{setEndReceipt(null)};setVersion(v=>v+1)}
+   sessionStorage.removeItem(endStore);setUnresolvedEnd(null);setSelected(null);setResult(response.status==='billing_pending'?'退租待核：已受理结束请求，资源和权益暂保留，恢复后按受理时刻核账。':'结束已确认：计算资源和 GPU 配额已释放，实例数据按规则免费保留。');if(response.status==='ended'){onBalanceChanged();try{setEndReceipt(await load<Rental>(`/${item.rentalId}`))}catch{setEndReceipt(null)}}setVersion(v=>v+1)}
   catch(e){if(e instanceof RentalHttpError&&e.status<500){sessionStorage.removeItem(endStore);setUnresolvedEnd(null);setError(e.message);return}
-   try{const found=await load<{status:string}>(`/end-result?key=${encodeURIComponent(item.key)}`);if(found.status){sessionStorage.removeItem(endStore);setUnresolvedEnd(null);setSelected(null);setResult(found.status==='ended'?'结束结果已核对：计算资源与配额已释放。':'结束请求已受理，账务待核；资源仍保留。');if(found.status==='ended')try{setEndReceipt(await load<Rental>(`/${item.rentalId}`))}catch{setEndReceipt(null)};setVersion(v=>v+1);return}}catch{/* 原键尚无已提交结果，保留供重试。 */}
+   try{const found=await load<{status:string}>(`/end-result?key=${encodeURIComponent(item.key)}`);if(found.status){sessionStorage.removeItem(endStore);setUnresolvedEnd(null);setSelected(null);setResult(found.status==='ended'?'结束结果已核对：计算资源与配额已释放。':'结束请求已受理，账务待核；资源仍保留。');if(found.status==='ended'){onBalanceChanged();try{setEndReceipt(await load<Rental>(`/${item.rentalId}`))}catch{setEndReceipt(null)}}setVersion(v=>v+1);return}}catch{/* 原键尚无已提交结果，保留供重试。 */}
    setResult('结束结果尚未确定；原请求与操作键已保存，请查询并重试。');setVersion(v=>v+1)}finally{setWorking(false)}}
 
+ const dailyEndControl=selected?.mode==='day';
+ const endTitle=dailyEndControl?'确认退租':reason==='shutdown'?'确认关机并结束':'确认主动退租';
+ const endControls=<ConfirmDialog open={!!selected} title={endTitle} confirmLabel={endTitle} danger busy={working}
+  confirmDisabled={dailyEndControl&&!dailyEndQuote} onCancel={()=>setSelected(null)} onConfirm={()=>void end()}>
+  <p>{selected?.instanceId.slice(0,8)} · {selected?.serverName??selected?.serverId}</p>
+  <div className="notice warn">GPU、CPU、内存及配额在结算后释放，实例数据和存储免费保留 15×24 小时。
+   {!dailyEndControl&&'账务待核时先记录受理时刻，资源暂不释放。'}</div>
+  {dailyEndControl&&(dailyEndQuote
+   ?<div className="notice warn">{dailyEndQuote.status==='ended'?'订单已经结束，以下为结算结果。':<>已开始的 24 小时块按原价结算。预计 {dailyEndQuote.unstartedDays} 个未开始完整块按原成交价退款。</>}
+     {' '}预计退款 <b>{money(dailyEndQuote.refundedMinor)} 币</b>，实际金额随退租生效时刻确定。</div>
+   :dailyEndQuoteError?<ErrorState description={dailyEndQuoteError} onRetry={()=>refreshDailyEndQuote(n=>n+1)}/>
+    :<LoadingState label="读取日块退款金额…"/>)}
+ </ConfirmDialog>;
  const detail=rentals?.find(r=>r.id===detailId);
  const dailyDetail=detail?.mode==='day';
  if(detail)return <div className="v3-page"><div className="v3-head"><div><div className="v3-eyebrow">INSTANCE / {detail.instanceId.slice(0,8)} · {detail.serverName??detail.serverId}</div><h1>{detail.gpuModel??detail.serverId} <span style={{fontWeight:420,color:'var(--muted)'}}>/ {detail.instanceId.slice(0,8)}</span></h1><p>{dailyDetail?'按天 GPU':'小时 GPU'} · 默认环境模板 · 创建于 {fmt(detail.startsAt)}</p></div><button className="v3-quiet" onClick={()=>setDetailId(null)}>返回实例列表 ↗</button></div>
- {result&&<p className="notice good" role="status">{result}</p>}{unresolvedEnd&&<p className="notice warn" role="status">原退租结果待核。<button type="button" className="v3-linkbtn" disabled={working} onClick={()=>void end(true)}>查询并重试原退租</button></p>}<EndReceipt rental={endReceipt?.id===detail.id?endReceipt:null}/>{error&&<ErrorState description={error} onRetry={()=>setVersion(v=>v+1)}/>}
+ {result&&<p className="notice good" role="status">{result}</p>}{unresolvedEnd&&<p className="notice warn" role="status">原退租结果待核。<button type="button" className="v3-linkbtn" disabled={working} onClick={()=>void end(true)}>查询并重试原退租</button></p>}<EndReceipt rental={endReceipt?.id===detail.id?endReceipt:dailyDetail?detail:null}/>{error&&<ErrorState description={error} onRetry={()=>setVersion(v=>v+1)}/>}
  <div className="v3-detail-top"><section className="v3-monitor-shell"><div className="v3-monitor-header"><div><div className="v3-eyebrow">SIMULATED TELEMETRY</div><h2>计算活动</h2><p>当前批次仅记录租借状态；不接入真实 GPU 或监测信号。</p></div></div><div className="v2-empty">运行状态：{runLabel(detail.runState)}。{dailyDetail?'日租不适用空闲回收。':'监测样本与空闲自动回收将在后续批次提供。'}</div><div className="v3-mini-metrics"><div><span>CPU 占用</span><b>{detail.status==='ended'?'—':detail.cpu+' 核'}</b><small>{detail.status==='ended'?'已释放':'配额已占'}</small><div className="v3-mini-bar"><i style={{width:detail.status==='ended'?'0%':'100%'}}/></div></div><div><span>内存占用</span><b>{detail.status==='ended'?'—':detail.memoryGiB+' GiB'}</b><small>{detail.status==='ended'?'已释放':'配额已占'}</small><div className="v3-mini-bar"><i style={{width:detail.status==='ended'?'0%':'100%'}}/></div></div><div><span>实例存储</span><b>{detail.storageGiB} GiB</b><small>持续占用</small><div className="v3-mini-bar"><i style={{width:'100%'}}/></div></div></div></section>
  <aside className="v3-side-action"><div className="v3-eyebrow">RESOURCE STATE</div><h2>权益与操作</h2><div className="summary-row"><span>GPU 权益</span><b>{detail.status==='ended'?'无':`${detail.gpu} 张 · ${dailyDetail?'日租':'小时租借'}`}</b></div><div className="summary-row"><span>实例运行</span><b>{runLabel(detail.runState)}</b></div><div className="summary-row"><span>账务状态</span><b>{detail.status==='billing_pending'?'待核':detail.status==='ended'?'已结算':dailyDetail?'已预扣':'按秒计费'}</b></div><div className="summary-row"><span>基础资源</span><b>{detail.status==='ended'?'仅存储':dailyDetail?
   `${detail.cpu} 核 CPU / ${detail.memoryGiB} GiB 内存 / ${detail.storageGiB} GiB 存储`:
   `${detail.cpu} 核 / ${detail.memoryGiB} GiB`}</b></div>{dailyDetail?<><div className="summary-row"><span>租期截止</span><b>{detail.scheduledEndAt?fmt(detail.scheduledEndAt):'—'}</b></div><div className="summary-row"><span>日块成交价</span><b>{detail.dailyPrice} 币 × {detail.dayCount} 天</b></div><div className="summary-row"><span>全额预扣</span><b>{money(detail.prepaidMinor??'0')} 币</b></div></>:<><div className="summary-row"><span>截至 {fmt(detail.costSnapshotAt)} 已发生费用</span><b>{detail.accruedCost} 币</b></div><div className="summary-row"><span>已入账整数费用</span><b>{money(detail.postedMinor)} 币</b></div><div className="summary-row"><span>预计一小时费用</span><b>{detail.estimatedHourlyPrice} 币</b></div><div className="summary-row"><span>冻结金额</span><b>{money(detail.reservedMinor)} 币</b></div></>}<div className="separator"/>{detail.status==='ended'?<p className="subtle">数据免费保留至 {detail.retainedUntil?fmt(detail.retainedUntil):'待核'}；恢复和清理能力属于后续批次。</p>:dailyDetail?<><div className="v3-action-row"><DailyRuntimeActions detail rental={detail}
-  disabled={runtimeBusy||!!pendingRuntime} change={chooseRuntime}/></div>
+  disabled={runtimeBusy||!!pendingRuntime} change={chooseRuntime}/>
+  {dailyEnabled&&<button className="btn danger" disabled={working||!!unresolvedEnd} onClick={()=>selectDailyEnd(detail)}>退租</button>}</div>
   <p className="subtle">有卡、无卡或关机期间保留 GPU 权益、四维资源及配额，日费不变。</p></>:<><div className="v3-action-row"><button className="btn danger" disabled={!!unresolvedEnd} onClick={()=>{setReason('shutdown');setSelected(detail)}}>关机并结束</button><button className="btn danger" disabled={!!unresolvedEnd} onClick={()=>{setReason('terminate');setSelected(detail)}}>主动退租</button></div><p className="subtle">结束后释放计算资源并保留数据；待核时运行态与资源暂不改变。</p></>}</aside></div>
  <div className="v3-detail-bottom"><section><div className="v3-eyebrow">INSTANCE HISTORY</div><h2>状态与事件</h2><div className="summary-row"><span>租借起点</span><b>{fmt(detail.startsAt)}</b></div><div className="summary-row"><span>{dailyDetail?'租期截止':'已保障至'}</span><b>{fmt(detail.paidThrough)}</b></div>{!dailyDetail&&<div className="summary-row"><span>最后入账至</span><b>{fmt(detail.accountedThrough)}</b></div>}<div className="summary-row"><span>数据</span><b>{detail.retainedUntil?`保留至 ${fmt(detail.retainedUntil)}`:'结束后免费保留 15×24 小时'}</b></div></section><section><div className="v3-eyebrow">COST TRACE</div><h2>模拟费用</h2><p className="v3-muted">{dailyDetail?'一次预扣全部日块，成交价格锁定。':'按实际秒数与价格分段计费；已记录费用与冻结金额分别显示。'}</p></section></div>
- <ConfirmDialog open={!!selected} title={reason==='shutdown'?'确认关机并结束':'确认主动退租'} confirmLabel={reason==='shutdown'?'确认关机并结束':'确认主动退租'} danger busy={working} onCancel={()=>setSelected(null)} onConfirm={()=>void end()}><p>{selected?.instanceId.slice(0,8)} · {selected?.serverId}</p><div className="notice warn">GPU、CPU、内存及配额在结算后释放；数据免费保留 15×24 小时。账务待核时先记录受理时刻，资源暂不释放。</div></ConfirmDialog>{runtimeControls}</div>;
+ {endControls}{runtimeControls}</div>;
  return <div className="v3-page"><div className="v3-head"><div><div className="v3-eyebrow">MY INSTANCES / 运行资产</div><h1>我的实例。</h1><p>GPU 权益、实例运行态和资源占用分别记录；状态变化不等于权益变化。</p></div><button className="v3-primary" onClick={onMarket}>租用新实例 ↗</button></div>
  <div className="v3-instance-summary"><div><strong>{rentals?.filter(r=>r.status!=='ended'&&r.runState!=='stopped').length??'—'}</strong><span>运行中 / 待核</span></div><div><strong>{rentals?.filter(r=>r.status!=='ended').reduce((n,r)=>n+r.gpu,0)??'—'}</strong><span>GPU 配额已占</span></div><div><strong>{rentals?.filter(r=>r.status==='ended').length??'—'}</strong><span>数据保留中</span></div></div>
  <div className="v3-tabline" role="group" aria-label="实例筛选">{[['all','全部'],['gpu_running','有卡运行'],['cpu_running','无卡运行'],['stopped','已关机'],['pending','账务待核'],['retained','数据保留']].map(([key,label])=><button key={key} className={filter===key?'active':''} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{label}</button>)}</div>
  {result&&<p className="notice good" role="status">{result}</p>}{unresolvedEnd&&<p className="notice warn" role="status">原退租结果待核。<button type="button" className="v3-linkbtn" disabled={working} onClick={()=>void end(true)}>查询并重试原退租</button></p>}<EndReceipt rental={endReceipt}/>{error&&<ErrorState description={error} onRetry={()=>setVersion(v=>v+1)}/>}{!rentals&&!error&&<LoadingState label="读取实例中…"/>}
  {rentals&&<><div className="v3-instance-head"><span/><span>实例 / 主机</span><span>使用方式与 GPU 权益</span><span>运行 / 数据状态</span><span>资源与费用</span><span/></div><div className="v3-instance-list">{shown.length?shown.map(r=><div className="v3-instance-row" key={r.id}><i className={`v3-status ${instanceMarker(r)}`}/><div><b>{r.instanceId.slice(0,8)}</b><span className="sub">{r.serverId}</span></div><div><b>{r.mode==='day'?'按天 GPU':'小时 GPU'}</b><span className="sub">{r.status==='ended'?'无 GPU 权益':`${r.gpu} 张 GPU 权益`}</span></div><div><b>{r.status==='billing_pending'?(r.acceptedEndAt?'退租待核 · 尚未释放资源':'账务待核 · 保留权益'):r.status==='ended'?'数据保留':runLabel(r.runState)}</b><span className="sub">{r.status==='ended'&&r.retainedUntil?`保留至 ${fmt(r.retainedUntil)}`:`${r.mode==='day'?'租期截止':'已保障至'} ${fmt(r.paidThrough)}`}</span></div><div><b>{r.status==='ended'?`仅存储 ${r.storageGiB} GiB`:`${r.cpu} 核 / ${r.memoryGiB} GiB / ${r.storageGiB} GiB`}</b><span className="sub">{r.mode==='day'?<>预扣 {money(r.prepaidMinor??'0')} 币 · {r.dayCount} 天</>:<>已记费用 {money(r.postedMinor)} 币 · 冻结 {money(r.reservedMinor)} 币</>}</span></div><div className="v4-row-actions"><DailyRuntimeActions rental={r} disabled={runtimeBusy||!!pendingRuntime} change={chooseRuntime}/>{r.status!=='ended'&&r.mode!=='day'&&<button className="v4-inline-danger" disabled={!!unresolvedEnd} onClick={()=>{setReason('shutdown');setSelected(r)}}>关机并结束</button>}<button className="v3-linkbtn" onClick={()=>setDetailId(r.id)}>详情 ↗</button></div></div>):<EmptyState description="当前分类没有实例。"/>}</div></>}
- <ConfirmDialog open={!!selected} title="确认关机并结束" confirmLabel="确认关机并结束" danger busy={working} onCancel={()=>setSelected(null)} onConfirm={()=>void end()}><p>{selected?.instanceId.slice(0,8)} · {selected?.serverId}</p><div className="notice warn">小时租借将结束，GPU、CPU、内存与配额释放；实例存储及数据免费保留 15×24 小时。若账务暂不可核，则记录受理时刻并保留现有权益至恢复结算。</div></ConfirmDialog>{runtimeControls}</div>;
+ {endControls}{runtimeControls}</div>;
 }

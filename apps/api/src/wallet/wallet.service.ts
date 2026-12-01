@@ -5,7 +5,7 @@ import type { Identity } from '@gridline/contracts';
 import { AuthError, AuthService } from '../auth/auth.service';
 import { DbService } from '../db/db.service';
 
-type Kind = 'initial_grant' | 'reversal' | 'rental_charge' | 'daily_prepay';
+type Kind = 'initial_grant' | 'reversal' | 'rental_charge' | 'daily_prepay' | 'daily_refund';
 interface Posted { id: string; kind: Kind; targetUserId: string; amountMinor: string; balanceBeforeMinor: string; balanceAfterMinor: string; occurredAt: Date; reason: string; actorUserId: string; originalTransactionId: string | null }
 const hash = (text: string) => createHash('sha256').update(text).digest();
 const invalid = () => new AuthError(400, 'INVALID_INPUT', '金额、学生、原因或幂等键无效');
@@ -69,7 +69,7 @@ export class WalletService {
        WHERE $1::timestamptz IS NULL OR (t.occurred_at,t.id)<($1::timestamptz,$2::uuid)
        ORDER BY t.occurred_at DESC,t.id DESC LIMIT 51`, [after?.[0] ?? null, after?.[1] ?? null]);
     return { records: result.rows.slice(0, 50).map(row => ({ id: row.id, kind: row.kind, targetUserId: row.target_user_id,
-      targetEmail: row.email, actorUserId: row.actor_user_id, amountMinor: row.kind !== 'initial_grant' ? `-${row.amount_minor}` : row.amount_minor,
+      targetEmail: row.email, actorUserId: row.actor_user_id, amountMinor: row.kind !== 'initial_grant' && row.kind !== 'daily_refund' ? `-${row.amount_minor}` : row.amount_minor,
       balanceBeforeMinor: row.balance_before_minor, balanceAfterMinor: row.balance_after_minor,
       reason: row.reason, occurredAt: row.occurred_at, originalTransactionId: row.original_transaction_id, rentalId: row.rental_id })), nextCursor: nextCursor(result.rows) };
   }

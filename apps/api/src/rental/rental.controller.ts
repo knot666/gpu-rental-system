@@ -21,6 +21,9 @@ export class RentalController {
   @Post(':id/runtime') switchRuntime(@Req() req: AuthRequest, @Param('id') id: string, @Body() body: unknown, @Headers('idempotency-key') key: string) {
     return this.rental.switchRuntime(req.identity!, id, body, key);
   }
+  @Get(':id/end-quote') dailyEndQuote(@Req() req: AuthRequest, @Param('id') id: string) {
+    return this.rental.dailyEndQuote(req.identity!, id);
+  }
   @Post(':id/end') end(@Req() req: AuthRequest,@Param('id') id: string,@Body() body: unknown,@Headers('idempotency-key') key: string) {
     return this.rental.end(req.identity!,id,body,key);
   }
