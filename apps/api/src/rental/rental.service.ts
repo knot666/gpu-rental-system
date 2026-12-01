@@ -47,9 +47,12 @@ export class RentalService {
   async quote(user: Identity, server: string, query: Record<string, string>) {
     student(user);
     const spec = this.spec(query);
+    const mode = query.mode ?? 'hour';
+    if (mode !== 'hour' && mode !== 'day') throw new AuthError(400,'INVALID_INPUT','租借方式无效');
+    const days = mode === 'day' ? this.dayCount(query.days) : null;
     try {
       const result = await this.db.query<{ rental_quote: unknown }>(
-        'SELECT rental_quote($1,$2,$3,$4,$5,$6)',[user.id,server,...spec]);
+        'SELECT rental_quote($1,$2,$3,$4,$5,$6,$7::integer)',[user.id,server,...spec,days]);
       return result.rows[0].rental_quote;
     } catch (error) { translated(error); }
   }
@@ -64,23 +67,35 @@ export class RentalService {
       return Number(value);
     }) as [number, number, number, number];
   }
+  private dayCount(raw: unknown): number {
+    const days = typeof raw === 'string' && /^[1-9]\d{0,2}$/.test(raw) ? Number(raw) : raw;
+    if (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > 365) {
+      throw new AuthError(400,'INVALID_INPUT','日租天数须为 1 至 365 的整数');
+    }
+    return days;
+  }
   async purchase(user: Identity, input: unknown, key: unknown) {
     student(user);
-    if (process.env.ENABLE_INTERNAL_RENTAL !== 'true') throw new AuthError(403,'RENTAL_NOT_OPEN','小时租借仅在隔离内部验收环境开放');
+    if (process.env.ENABLE_INTERNAL_RENTAL !== 'true') throw new AuthError(403,'RENTAL_NOT_OPEN','租借仅在隔离内部验收环境开放');
     if (!keyValid(key) || !input || typeof input !== 'object' || Array.isArray(input)) throw new AuthError(400,'INVALID_INPUT','购买输入或幂等键无效');
     const body = input as Record<string, unknown>;
-    if (body.mode !== 'hour' || typeof body.serverId !== 'string' || !/^[a-z][a-z0-9-]{1,31}$/.test(body.serverId) ||
+    if ((body.mode !== 'hour' && body.mode !== 'day') || typeof body.serverId !== 'string' || !/^[a-z][a-z0-9-]{1,31}$/.test(body.serverId) ||
       typeof body.priceVersionId !== 'string' || !/^[1-9]\d{0,15}$/.test(body.priceVersionId) ||
       typeof body.templateVersionId !== 'string' || !/^[1-9]\d{0,15}$/.test(body.templateVersionId)) {
-      throw new AuthError(400,'INVALID_INPUT','仅小时 GPU 可成交，须确认报价版本');
+      throw new AuthError(400,'INVALID_INPUT','租借方式、服务器或报价版本无效');
+    }
+    const days = body.mode === 'day' ? this.dayCount(body.days) : null;
+    if (days !== null && process.env.ENABLE_INTERNAL_DAILY_RENTAL !== 'true') {
+      throw new AuthError(403,'RENTAL_NOT_OPEN','日租仅在单独启用的内部验收环境开放');
     }
     const [gpu,cpu,memory,storage] = this.spec(body);
-    const request = { mode:'hour',serverId:body.serverId,gpu,cpu,memoryGiB:memory,storageGiB:storage,
+    const draft = { mode:body.mode,serverId:body.serverId,gpu,cpu,memoryGiB:memory,storageGiB:storage,
       priceVersionId:body.priceVersionId,templateVersionId:body.templateVersionId };
+    const request = days === null ? draft : { ...draft,days };
     try {
       const result = await this.retry(()=>this.db.query<{ rental_purchase: unknown }>(
-        'SELECT rental_purchase($1,$2,$3,$4,$5,$6,$7::bigint,$8::bigint,$9,$10)',
-        [user.id,body.serverId,gpu,cpu,memory,storage,body.priceVersionId,body.templateVersionId,digest(key),digest(JSON.stringify(request))]));
+        'SELECT rental_purchase($1,$2,$3,$4,$5,$6,$7::bigint,$8::bigint,$9,$10,$11::integer)',
+        [user.id,body.serverId,gpu,cpu,memory,storage,body.priceVersionId,body.templateVersionId,digest(key),digest(JSON.stringify(request)),days]));
       return result.rows[0].rental_purchase;
     } catch (error) { translated(error); }
   }

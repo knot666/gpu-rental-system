@@ -5,7 +5,7 @@ import type { Identity } from '@gridline/contracts';
 import { AuthError, AuthService } from '../auth/auth.service';
 import { DbService } from '../db/db.service';
 
-type Kind = 'initial_grant' | 'reversal' | 'rental_charge';
+type Kind = 'initial_grant' | 'reversal' | 'rental_charge' | 'daily_prepay';
 interface Posted { id: string; kind: Kind; targetUserId: string; amountMinor: string; balanceBeforeMinor: string; balanceAfterMinor: string; occurredAt: Date; reason: string; actorUserId: string; originalTransactionId: string | null }
 const hash = (text: string) => createHash('sha256').update(text).digest();
 const invalid = () => new AuthError(400, 'INVALID_INPUT', '金额、学生、原因或幂等键无效');
