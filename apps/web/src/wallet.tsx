@@ -4,7 +4,7 @@ import { Button, EmptyState, LoadingState } from './components';
 type RecordRow = { id: string; kind: 'initial_grant' | 'reversal' | 'rental_charge' | 'daily_prepay' | 'daily_refund'; targetUserId?: string; targetEmail?: string;
   actorUserId?: string; amountMinor: string; reason: string; occurredAt: string; originalTransactionId: string | null; rentalId?: string | null };
 const ledgerLabels: Record<RecordRow['kind'], string> = {
-  initial_grant:'模拟余额发放', reversal:'模拟余额冲正', rental_charge:'小时 GPU 秒费', daily_prepay:'按天 GPU 全额预扣', daily_refund:'按天 GPU 主动退租退款',
+  initial_grant:'模拟余额发放', reversal:'模拟余额冲正', rental_charge:'租借按秒费用', daily_prepay:'按天 GPU 全额预扣', daily_refund:'按天 GPU 主动退租退款',
 };
 type ReservationEvent = { id:string; rentalId:string; deltaMinor:string; occurredAt:string; reason:string };
 type Recipient = { id: string; email: string };
@@ -112,7 +112,7 @@ export function WalletPage({ admin, csrfToken, balanceMinor, balanceError, refre
       {recordsLoading && records === null ? <LoadingState label="正在读取流水…" spinner={false}/> : records?.length === 0 && !error ? <EmptyState description="暂无模拟币流水"/> : null}</section>
     <section aria-label="租借预留流水"><h2>租借预留变动</h2><div className="v3-ledger-row head"><span>时间</span><span>类型</span><span>关联订单</span><span>冻结变动</span><span>结果</span></div>{reservationEvents.map(event=><div className="v3-ledger-row" key={event.id}><div>{localTime(event.occurredAt)}</div><div>{event.reason}</div><div>租借 {event.rentalId.slice(0,8)}</div><div>{BigInt(event.deltaMinor)>0n?'+':''}{money(event.deltaMinor)} 币</div><div>已记录</div></div>)}</section>
     {nextPage && <Button onClick={() => void reload(nextPage)} disabled={recordsLoading}>加载更多流水</Button>}
-    <div className="v3-notice-inline"><b>费用规则</b><span>{import.meta.env.VITE_INTERNAL_RENTAL === 'true' ? (import.meta.env.VITE_INTERNAL_DAILY_RENTAL === 'true' ? '小时 GPU 按实际秒数结算并滚动冻结；内部日租购买时预扣全部日块。' : '小时 GPU 在内部环境按实际秒数与价格段结算；运行中滚动冻结资金。日租与独立无卡尚未开放。') : '租借与计费功能尚未开放；'}冲正以新流水记录，历史记录不可改写。</span></div>
+    <div className="v3-notice-inline"><b>费用规则</b><span>{import.meta.env.VITE_INTERNAL_RENTAL === 'true' ? (import.meta.env.VITE_INTERNAL_DAILY_RENTAL === 'true' ? '小时 GPU 与独立无卡按实际秒数结算并滚动冻结；内部日租购买时预扣全部日块。' : '小时 GPU 与独立无卡在内部环境按实际秒数与价格段结算；运行中滚动冻结资金。日租尚未开放。') : '租借与计费功能尚未开放；'}冲正以新流水记录，历史记录不可改写。</span></div>
   </div>;
   return <>
     <div className="page-head"><div><div className="eyebrow">ADMIN WORKSPACE / 虚拟资源平台</div><h1 tabIndex={-1}>余额与对账</h1><p>模拟余额发放、订单、预留、扣费与退款按不可静默改写的流水核对。</p></div>

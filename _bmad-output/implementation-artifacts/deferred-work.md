@@ -10,3 +10,6 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-3-epic-hourly-rental.md`
   summary: 为本人租借历史和管理员账务事件清单加入稳定分页，避免超过 100 笔后旧项目从列表不可见。
   evidence: `rental_read` 与 `rental_incident_read` 均 `LIMIT 100` 且列表接口无游标。内部试验负载尚未超过 100，旧订单可用已知 ID 或原键查询；正式开放前须补分页和保留数据可发现性，不能将当前列表称为完整历史。
+- source_spec: `_bmad-output/implementation-artifacts/spec-5-1-cardless-purchase.md`
+  summary: 为三种租借模式统一增加购买成功后的完整结果清单。
+  evidence: 现有 3.2 小时单及 4.1 日租购买成功后均由 `main.tsx` 导航到实例列表，5.1 沿用此流程。列表可核对模式、资源和权益，但没有独立成功清单；后续统一结果体验调整须覆盖三模式。
