@@ -4,6 +4,19 @@ import { RentalService } from './rental.service';
 @Controller('api/v1/student/rentals')
 export class RentalController {
   constructor(private readonly rental: RentalService) {}
+  @Get('retention-notices') retentionNotices(@Req() req:AuthRequest) {
+    return this.rental.retentionNotices(req.identity!);
+  }
+  @Get('instance/:id') retentionInstance(@Req() req:AuthRequest,@Param('id') id:string) {
+    return this.rental.retentionInstance(req.identity!,id);
+  }
+  @Get('delete-result') deleteResult(@Req() req:AuthRequest,@Query('key') key:string) {
+    return this.rental.deleteResult(req.identity!,key);
+  }
+  @Post(':id/delete-retained') deleteRetained(@Req() req:AuthRequest,@Param('id') id:string,
+    @Body() body:unknown,@Headers('idempotency-key') key:string) {
+    return this.rental.deleteRetained(req.identity!,id,body,key);
+  }
   @Get('quote/:serverId') quote(@Req() req: AuthRequest,@Param('serverId') server: string,@Query() query: Record<string,string>) {
     return this.rental.quote(req.identity!,server,query);
   }
@@ -40,6 +53,7 @@ export class RentalController {
 @Controller('api/v1/admin/rental-incidents')
 export class RentalIncidentController {
   constructor(private readonly rental: RentalService) {}
+  @Get('retention') retention(@Req() req:AuthRequest) { return this.rental.retentionFailures(req.identity!); }
   @Get() list(@Req() req: AuthRequest) { return this.rental.incidents(req.identity!); }
   @Post(':id/ack') ack(@Req() req: AuthRequest,@Param('id') id:string,@Body() body:{reason?:unknown}) {
     return this.rental.incidentAction(req.identity!,id,'ack',body);

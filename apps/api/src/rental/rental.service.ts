@@ -25,6 +25,43 @@ function translated(error: unknown): never {
 @Injectable()
 export class RentalService {
   constructor(private readonly db: DbService) {}
+  async retentionFailures(user:Identity) {
+    if(user.role!=='admin') throw new AuthError(403,'FORBIDDEN','仅管理员可查看保留清理告警');
+    const rows=await this.db.query<{failure:unknown}>('SELECT retention_failures_read($1) AS failure',[user.id]);
+    return {failures:rows.rows.map(row=>row.failure)};
+  }
+  async retentionNotices(user:Identity) {
+    student(user);
+    const rows=await this.db.query<{notice:unknown}>('SELECT retention_notices_read($1) AS notice',[user.id]);
+    return {notices:rows.rows.map(row=>row.notice)};
+  }
+  async retentionInstance(user:Identity,instanceId:string) {
+    student(user);
+    if(!uuid.test(instanceId)) throw new AuthError(404,'NOT_FOUND','实例不存在');
+    const rows=await this.db.query<{result:unknown}>('SELECT retention_instance_read($1,$2) AS result',[user.id,instanceId]);
+    if(rows.rows[0]?.result==null) throw new AuthError(404,'NOT_FOUND','实例不存在或不属于本人');
+    return rows.rows[0].result;
+  }
+  async deleteResult(user:Identity,key:unknown) {
+    student(user);
+    if(!keyValid(key)) throw new AuthError(400,'INVALID_INPUT','幂等键无效');
+    const rows=await this.db.query<{result:unknown}>('SELECT retention_delete_result($1,$2) AS result',[user.id,digest(key)]);
+    if(rows.rows[0]?.result==null) throw new AuthError(404,'NOT_FOUND','尚无已提交删除结果，请使用原键查询或重试');
+    return rows.rows[0].result;
+  }
+  async deleteRetained(user:Identity,instanceId:string,input:unknown,key:unknown) {
+    student(user);
+    if(!uuid.test(instanceId)) throw new AuthError(404,'NOT_FOUND','实例不存在');
+    if(!keyValid(key)||!input||typeof input!=='object'||Array.isArray(input)||
+      (input as {confirm?:unknown}).confirm!==true)
+      throw new AuthError(400,'INVALID_INPUT','请确认删除后数据不可恢复，并提供有效幂等键');
+    try {
+      const rows=await this.retry(()=>this.db.query<{result:unknown}>(
+        'SELECT retention_delete($1,$2,$3,$4) AS result',
+        [user.id,instanceId,digest(key),digest(JSON.stringify({instanceId,confirm:true}))]));
+      return rows.rows[0].result;
+    } catch(error){translated(error);}
+  }
   private async retry<T>(execute:()=>Promise<T>):Promise<T> {
     for(let attempt=0;;attempt++)try{return await execute();}
     catch(error){if(attempt>=2||!['40P01','40001'].includes((error as {code?:string}).code??''))throw error;

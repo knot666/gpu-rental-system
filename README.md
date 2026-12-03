@@ -21,6 +21,17 @@ npm run dev:api
 
 另开终端运行 `npm run dev:web`，访问 `http://localhost:5173`。开发服务器将 `/api` 代理到 `127.0.0.1:3000`。会话 Cookie 始终设置 `HttpOnly; Secure; SameSite=Strict`；本机浏览器可使用 localhost 的安全上下文例外，其他环境必须启用 HTTPS。
 
+### 保留提醒与到期清理 Worker
+
+迁移至 `021_retention_cleanup.sql` 后，数据库管理员为持续运行的保留 Worker 创建独立登录账号并授予 `gridline_retention_worker`。将该账号连接串配置为 `RETENTION_WORKER_DATABASE_URL`，在独立进程中运行 `npm run worker:retention`。该命令持续扫描；`RETENTION_WORKER_POLL_MS` 可设为 1000–30000 毫秒，默认 3000。部署时须将进程纳入服务管理并在崩溃后重启，否则不会自动产生站内提醒或到期清理。Worker 领取租约 30 秒，到期可重领；清理失败写入告警，管理员可在“异常与审计”查看待处理或已解决状态。API 账号与 Worker 账号不得共用迁移凭据。
+
+```sql
+CREATE ROLE gridline_retention_service LOGIN PASSWORD '<独立随机密码>';
+GRANT gridline_retention_worker TO gridline_retention_service;
+```
+
+本阶段的 `cleaned` 是实例不可再恢复且释放平台存储配额，不代表实际物理擦除。提醒仅通过站内列表投递；邮箱和 Epic 8.2 统一通知中心尚未接入。真实 PostgreSQL 与 Chrome 的隔离验证见 `tests/retention-cleanup.integration.test.mjs`、`tests/browser.retention-cleanup.test.mjs`；测试账号、失败注入和测试库不得用于生产。
+
 应用账号由管理员在交互终端创建：
 
 ```bash
