@@ -19,3 +19,6 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-6-3-retention-reminders-delete-cleanup.md`
   summary: 格式化实例详情中已发生费用的显示精度，并用浏览器断言防止极长小数挤压 V4 右栏布局。
   evidence: 独立验收在 V4/React 1280×800 对照中看到测试零价格产生长 `0.000…` 文本；基线 `b5bdd3d` 已直接输出 `detail.accruedCost`，非 Story 6.3 引入，操作按钮仍可用。
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-1-versioned-environment-templates.md`
+  summary: 为早于 Story 7.1 的默认 Ubuntu 种子版本补系统来源发布记录。
+  evidence: 013 迁移创建默认版本，022 才引入管理员发布审计；现有发布表不能将历史种子归因于真实管理员。后续审计模型需区分系统种子与管理员发布。

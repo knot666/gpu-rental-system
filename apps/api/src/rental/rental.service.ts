@@ -88,9 +88,12 @@ export class RentalService {
     if (mode === 'none' && query.days !== undefined) throw new AuthError(400,'INVALID_INPUT','独立无卡不接受租期天数');
     const spec = this.spec(query,mode);
     const days = mode === 'day' ? this.dayCount(query.days) : null;
+    if (query.templateVersionId !== undefined && (typeof query.templateVersionId !== 'string' || !/^[1-9]\d{0,15}$/.test(query.templateVersionId)))
+      throw new AuthError(400,'INVALID_INPUT','请选择已发布的环境模板版本');
     try {
-      const result = await this.db.query<{ rental_quote: unknown }>(
-        'SELECT rental_quote($1,$2,$3,$4,$5,$6,$7::integer)',[user.id,server,...spec,days]);
+      const result = query.templateVersionId === undefined
+        ? await this.db.query<{ rental_quote: unknown }>('SELECT rental_quote($1,$2,$3,$4,$5,$6,$7::integer)',[user.id,server,...spec,days])
+        : await this.db.query<{ rental_quote: unknown }>('SELECT rental_quote($1,$2,$3,$4,$5,$6,$7::integer,$8::bigint)',[user.id,server,...spec,days,query.templateVersionId]);
       return result.rows[0].rental_quote;
     } catch (error) { translated(error); }
   }

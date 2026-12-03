@@ -242,10 +242,9 @@ test('价格与配额变化在锁后重验，报价失败不留下部分扣款�
   const previousTemplate = (await quote(student, 's01', 1)).body;
   await pool.query(`INSERT INTO rental_template_versions(code,version,title)
     VALUES('gridline-ubuntu',2,'Ubuntu test fixture')`);
-  const staleTemplate = await call(path, student, previousTemplate);
-  assert.equal(staleTemplate.status, 409);
-  assert.equal(staleTemplate.body.code, 'RESELECT_REQUIRED');
-  assert.match(staleTemplate.body.message, /报价模板版本已变化/);
+  const stillSelectable = (await quote(student, 's01', 1)).body;
+  assert.notEqual(stillSelectable.templateVersionId, previousTemplate.templateVersionId);
+  assert.equal((await pool.query('SELECT version FROM rental_template_versions WHERE id=$1',[previousTemplate.templateVersionId])).rows[0].version,1);
   assert.equal((await call('/wallet/me', student)).body.balanceMinor, '10000000');
   assert.deepEqual((await call(path, student)).body.rentals, []);
 });

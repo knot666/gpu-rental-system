@@ -407,13 +407,13 @@ test('真实无卡价格目标触发 24 小时预告与本人通知',async()=>{
   assert.equal(notices.rows[0].n,1);
 });
 
-test('无卡锁后拒绝已过期的默认模板版本',async()=>{
+test('发布新版后旧版仍可用于无卡选配',async()=>{
   const student=await createAccount('student',100000);
   const {body}=await quote(student,'s03');
   await pool.query(`INSERT INTO rental_template_versions(code,version,title)
     SELECT 'gridline-ubuntu',max(version)+1,'Ubuntu next' FROM rental_template_versions WHERE code='gridline-ubuntu'`);
-  const rejected=await call(path,student,body);
-  assert.equal(rejected.status,409);
-  assert.match(JSON.stringify(rejected.body),/模板版本/);
+  const current=await quote(student,'s03');
+  assert.notEqual(current.body.templateVersionId,body.templateVersionId);
+  assert.equal((await pool.query('SELECT version FROM rental_template_versions WHERE id=$1',[body.templateVersionId])).rows[0].version,1);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM hourly_rentals WHERE user_id=$1',[student.id])).rows[0].n,0);
 });
