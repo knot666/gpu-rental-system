@@ -109,6 +109,51 @@ export class RentalService {
     if (result.rows[0]?.result == null) throw new AuthError(404,'NOT_FOUND','尚无已提交结果，请使用原键重试');
     return result.rows[0].result;
   }
+  async restoreQuote(user: Identity, instanceId: string, query: Record<string,string>) {
+    student(user);
+    if (!uuid.test(instanceId)) throw new AuthError(404,'NOT_FOUND','原实例不存在');
+    const mode=query.mode??'hour';
+    if (mode!=='hour'&&mode!=='day'&&mode!=='none') throw new AuthError(400,'INVALID_INPUT','租借方式无效');
+    if (mode==='none'&&query.days!==undefined) throw new AuthError(400,'INVALID_INPUT','独立无卡不接受租期天数');
+    const [gpu,cpu,memory,storage]=this.spec(query,mode);
+    const days=mode==='day'?this.dayCount(query.days):null;
+    try {
+      const result=await this.db.query<{result:unknown}>(
+        'SELECT rental_restore_quote($1,$2,$3,$4,$5,$6,$7::integer) AS result',
+        [user.id,instanceId,gpu,cpu,memory,storage,days]);
+      return result.rows[0].result;
+    } catch(error){translated(error);}
+  }
+  async restoreResult(user:Identity,key:unknown){
+    student(user);
+    if(!keyValid(key)) throw new AuthError(400,'INVALID_INPUT','幂等键无效');
+    const result=await this.db.query<{result:unknown}>('SELECT rental_restore_result($1,$2) AS result',[user.id,digest(key)]);
+    if(result.rows[0]?.result==null) throw new AuthError(404,'NOT_FOUND','尚无已提交恢复结果，请使用原键重试');
+    return result.rows[0].result;
+  }
+  async restore(user:Identity,instanceId:string,input:unknown,key:unknown) {
+    student(user);
+    if(process.env.ENABLE_INTERNAL_RENTAL!=='true') throw new AuthError(403,'RENTAL_NOT_OPEN','租借仅在隔离内部验收环境开放');
+    if(!uuid.test(instanceId)) throw new AuthError(404,'NOT_FOUND','原实例不存在');
+    if(!keyValid(key)||!input||typeof input!=='object'||Array.isArray(input)) throw new AuthError(400,'INVALID_INPUT','恢复输入或幂等键无效');
+    const body=input as Record<string,unknown>;
+    if((body.mode!=='hour'&&body.mode!=='day'&&body.mode!=='none')||
+      typeof body.priceVersionId!=='string'||!/^\d{1,16}$/.test(body.priceVersionId)||
+      typeof body.templateVersionId!=='string'||!/^\d{1,16}$/.test(body.templateVersionId))
+      throw new AuthError(400,'INVALID_INPUT','租借方式或报价版本无效');
+    const days=body.mode==='day'?this.dayCount(body.days):null;
+    if(body.mode==='none'&&body.days!==undefined) throw new AuthError(400,'INVALID_INPUT','独立无卡不接受租期天数');
+    if(days!==null&&process.env.ENABLE_INTERNAL_DAILY_RENTAL!=='true') throw new AuthError(403,'RENTAL_NOT_OPEN','日租仅在单独启用的内部验收环境开放');
+    const [gpu,cpu,memory,storage]=this.spec(body,body.mode as string);
+    const request={instanceId,mode:body.mode,gpu,cpu,memoryGiB:memory,storageGiB:storage,
+      priceVersionId:body.priceVersionId,templateVersionId:body.templateVersionId,...(days===null?{}:{days})};
+    try {
+      const result=await this.retry(()=>this.db.query<{result:unknown}>(
+        'SELECT rental_restore($1,$2,$3,$4,$5,$6,$7::bigint,$8::bigint,$9,$10,$11::integer) AS result',
+        [user.id,instanceId,gpu,cpu,memory,storage,body.priceVersionId,body.templateVersionId,digest(key),digest(JSON.stringify(request)),days]));
+      return result.rows[0].result;
+    } catch(error){translated(error);}
+  }
   async list(user: Identity, id?: string) {
     student(user);
     if (id && !uuid.test(id)) throw new AuthError(404,'NOT_FOUND','订单不存在');

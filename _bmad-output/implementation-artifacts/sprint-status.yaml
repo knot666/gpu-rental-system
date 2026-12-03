@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-26-2026 15:56
-last_updated: 12-02-2026 20:02
+last_updated: 12-03-2026 11:04
 project: GRIDLINE
 project_key: NOKEY
 tracking_system: file-system
@@ -70,7 +70,7 @@ development_status:
 
   epic-6: in-progress
   6-1-三模式结束后的保留权益: done
-  6-2-原服务器即时新购并恢复: backlog
+  6-2-原服务器即时新购并恢复: done
   6-3-提醒-主动删除与到期清理: backlog
   epic-6-retrospective: optional
 

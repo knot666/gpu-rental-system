@@ -10,6 +10,15 @@ export class RentalController {
   @Get('purchase-result') result(@Req() req: AuthRequest,@Query('key') key: string) {
     return this.rental.purchaseResult(req.identity!,key);
   }
+  @Get('restore-result') restoreResult(@Req() req: AuthRequest,@Query('key') key:string) {
+    return this.rental.restoreResult(req.identity!,key);
+  }
+  @Get('restore-quote/:instanceId') restoreQuote(@Req() req: AuthRequest,@Param('instanceId') instanceId:string,@Query() query:Record<string,string>) {
+    return this.rental.restoreQuote(req.identity!,instanceId,query);
+  }
+  @Post(':id/restore') restore(@Req() req: AuthRequest,@Param('id') id:string,@Body() body:unknown,@Headers('idempotency-key') key:string) {
+    return this.rental.restore(req.identity!,id,body,key);
+  }
   @Get('end-result') endResult(@Req() req: AuthRequest,@Query('key') key: string) {
     return this.rental.endResult(req.identity!,key);
   }
