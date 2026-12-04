@@ -90,8 +90,14 @@ export class RentalService {
     const days = mode === 'day' ? this.dayCount(query.days) : null;
     if (query.templateVersionId !== undefined && (typeof query.templateVersionId !== 'string' || !/^[1-9]\d{0,15}$/.test(query.templateVersionId)))
       throw new AuthError(400,'INVALID_INPUT','请选择已发布的环境模板版本');
+    if (query.imageId !== undefined && (!uuid.test(query.imageId) || query.templateVersionId === undefined))
+      throw new AuthError(400,'INVALID_INPUT','镜像来源及模板版本无效');
+    if (query.imageId !== undefined && process.env.ENABLE_INTERNAL_IMAGES !== 'true')
+      throw new AuthError(403,'IMAGE_NOT_OPEN','个人镜像使用仅在隔离内部验收环境开放');
     try {
-      const result = query.templateVersionId === undefined
+      const result = query.imageId !== undefined
+        ? await this.db.query<{ rental_quote: unknown }>('SELECT rental_quote($1,$2,$3,$4,$5,$6,$7::integer,$8::bigint,$9::uuid)',[user.id,server,...spec,days,query.templateVersionId,query.imageId])
+        : query.templateVersionId === undefined
         ? await this.db.query<{ rental_quote: unknown }>('SELECT rental_quote($1,$2,$3,$4,$5,$6,$7::integer)',[user.id,server,...spec,days])
         : await this.db.query<{ rental_quote: unknown }>('SELECT rental_quote($1,$2,$3,$4,$5,$6,$7::integer,$8::bigint)',[user.id,server,...spec,days,query.templateVersionId]);
       return result.rows[0].rental_quote;
@@ -131,14 +137,21 @@ export class RentalService {
     if (days !== null && process.env.ENABLE_INTERNAL_DAILY_RENTAL !== 'true') {
       throw new AuthError(403,'RENTAL_NOT_OPEN','日租仅在单独启用的内部验收环境开放');
     }
+    if (body.imageId !== undefined && (typeof body.imageId !== 'string' || !uuid.test(body.imageId)))
+      throw new AuthError(400,'INVALID_INPUT','镜像来源无效');
+    if (body.imageId !== undefined && process.env.ENABLE_INTERNAL_IMAGES !== 'true')
+      throw new AuthError(403,'IMAGE_NOT_OPEN','个人镜像使用仅在隔离内部验收环境开放');
     const [gpu,cpu,memory,storage] = this.spec(body,body.mode as string);
     const draft = { mode:body.mode,serverId:body.serverId,gpu,cpu,memoryGiB:memory,storageGiB:storage,
-      priceVersionId:body.priceVersionId,templateVersionId:body.templateVersionId };
+      priceVersionId:body.priceVersionId,templateVersionId:body.templateVersionId,
+      ...(body.imageId===undefined?{}:{imageId:body.imageId}) };
     const request = days === null ? draft : { ...draft,days };
     try {
       const result = await this.retry(()=>this.db.query<{ rental_purchase: unknown }>(
-        'SELECT rental_purchase($1,$2,$3,$4,$5,$6,$7::bigint,$8::bigint,$9,$10,$11::integer)',
-        [user.id,body.serverId,gpu,cpu,memory,storage,body.priceVersionId,body.templateVersionId,digest(key),digest(JSON.stringify(request)),days]));
+        body.imageId===undefined
+          ? 'SELECT rental_purchase($1,$2,$3,$4,$5,$6,$7::bigint,$8::bigint,$9,$10,$11::integer)'
+          : 'SELECT rental_purchase($1,$2,$3,$4,$5,$6,$7::bigint,$8::bigint,$9,$10,$11::integer,NULL::uuid,$12::uuid)',
+        [user.id,body.serverId,gpu,cpu,memory,storage,body.priceVersionId,body.templateVersionId,digest(key),digest(JSON.stringify(request)),days,...(body.imageId===undefined?[]:[body.imageId])]));
       return result.rows[0].rental_purchase;
     } catch (error) { translated(error); }
   }

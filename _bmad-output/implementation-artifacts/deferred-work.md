@@ -22,3 +22,6 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-7-1-versioned-environment-templates.md`
   summary: 为早于 Story 7.1 的默认 Ubuntu 种子版本补系统来源发布记录。
   evidence: 013 迁移创建默认版本，022 才引入管理员发布审计；现有发布表不能将历史种子归因于真实管理员。后续审计模型需区分系统种子与管理员发布。
+- source_spec: `_bmad-output/implementation-artifacts/spec-7-2-private-image-save-use.md`
+  summary: 正式开放个人镜像前为镜像列表加稳定分页，并限制派生快照血缘返回体的增长。
+  evidence: 7.2 内部只读列表当前返回全部镜像及嵌套来源快照；大量镜像或长派生链会增大响应与页面负载，正式开放前需制定分页和血缘投影边界。

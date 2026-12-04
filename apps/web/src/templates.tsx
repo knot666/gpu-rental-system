@@ -3,6 +3,8 @@ import { EmptyState, ErrorState, LoadingState } from './components';
 
 export type TemplateVersion = { id:string; code:string; title:string; version:number; createdAt:string };
 export const templateLabel = (item: Pick<TemplateVersion,'code'|'title'|'version'>) => `${item.title} · ${item.code} / v${item.version}`;
+type PrivateImage = {id:string;name:string;sizeGiB:number;sourceInstanceId:string;sourceServerId:string;sourceDataState:string;createdAt:string;templateTitle:string;templateVersion:number};
+type ImageLibrary = {account:{quotaGiB:number;usedGiB:number;remainingGiB:number;notice:string};images:PrivateImage[]};
 
 async function templates(admin:boolean):Promise<TemplateVersion[]> {
   const response=await fetch(`/api/v1/${admin?'admin':'student'}/templates`,{credentials:'same-origin',cache:'no-store'});
@@ -31,12 +33,28 @@ export function useTemplates(admin=false) {
 
 export function StudentTemplatesPage({userId,onMarket}:{userId:string;onMarket:()=>void}) {
   const {items,error,retry}=useTemplates();
+  const [tab,setTab]=useState<'templates'|'images'>('templates');
+  const [images,setImages]=useState<ImageLibrary|null>(null);
+  const [imageError,setImageError]=useState('');
+  const [imageRevision,retryImages]=useState(0);
+  useEffect(()=>{let active=true;setImages(null);setImageError('');
+    void fetch('/api/v1/student/images',{credentials:'same-origin',cache:'no-store'}).then(async response=>{
+      const body=await response.json().catch(()=>null);
+      if(!response.ok||!body||!body.account||!Array.isArray(body.images))throw new Error(body?.message||'个人镜像读取失败，请重试');
+      if(active)setImages(body as ImageLibrary);
+    }).catch(cause=>{if(active)setImageError(cause.message)});
+    return()=>{active=false};
+  },[imageRevision]);
   return <div className="v3-page"><div className="v3-head"><div><div className="v3-eyebrow">ENVIRONMENTS / 预设环境</div><h1>镜像与运行环境。</h1><p>选择已发布的预设环境创建虚拟实例。来源版本在创建时固定。</p></div><button className="v3-quiet" onClick={onMarket}>浏览算力市场 ↗</button></div>
-    <div className="v3-tabline"><button className="active">预设环境模板</button><button disabled>个人镜像 · 后续开放</button></div>
+    <div className="v3-tabline"><button className={tab==='templates'?'active':''} aria-pressed={tab==='templates'} onClick={()=>setTab('templates')}>预设环境模板</button><button className={tab==='images'?'active':''} aria-pressed={tab==='images'} onClick={()=>setTab('images')}>个人镜像</button></div>
+    {tab==='images'?<><div className="v3-library-lead"><div><span>个人镜像额度</span><strong>{images?`${images.account.usedGiB} / ${images.account.quotaGiB} GiB`:'读取中'}</strong></div><div><span>可用额度</span><strong>{images?`${images.account.remainingGiB} GiB`:'—'}</strong></div><div><span>状态</span><strong>只读 · 正式入口未开放</strong></div></div>
+      {imageError?<ErrorState description={imageError} onRetry={()=>retryImages(value=>value+1)}/>:images===null?<LoadingState label="读取个人镜像与额度…"/>:images.images.length===0?<EmptyState description="暂无个人镜像。正式保存入口将在后续验收完成后开放。"/>:images.images.map(image=><div className="v3-library-row" key={image.id}><div><b>{image.name}</b><span className="sub">本人私有 · 虚拟环境快照</span></div><div>{image.sourceServerId} / {image.sourceInstanceId.slice(0,8)}<span className="sub">实例来源 · {image.templateTitle} / v{image.templateVersion}</span></div><div>{image.sizeGiB} GiB</div><div>只读<span className="sub">{image.sourceDataState==='cleaned'?'来源已清理':'来源可追溯'}</span></div><div><span className="sub">正式使用待开放</span></div></div>)}
+      <p className="notice" role="status">个人镜像保存与使用将在 Story 7.3 的计费、冻结和资金门禁完成验收后开放。当前页面仅展示已保存的虚拟快照，不产生镜像存储费用。</p>
+      </>:<>
     {error?<ErrorState description={error} onRetry={retry}/>:items===null?<LoadingState label="读取预设环境版本…"/>:items.length===0?<div role="status"><EmptyState description="暂无可用模板。请联系管理员发布版本。"/><button className="v3-quiet" onClick={retry}>重试读取</button></div>:<>
       <div className="v3-library-lead"><div><span>来源类型</span><strong>平台预设</strong></div><div><span>版本</span><strong>创建时固定</strong></div><div><span>适用</span><strong>GPU / 独立无卡</strong></div></div>
       {items.map(item=><div className="v3-library-row" key={item.id}><div><b>{item.title}</b><span className="sub">虚拟环境 · {item.code}</span></div><div>代码 {item.code}<span className="sub">已发布版本</span></div><div>v{item.version}</div><div>可用</div><div><button className="v3-linkbtn" onClick={()=>{sessionStorage.setItem(`gridline:selected-template:${userId}`,item.id);onMarket()}}>以此选配 ↗</button></div></div>)}
-      <p className="v3-footnote">模板更新不追改已创建实例；购买时仍会核验资源、配额、模拟余额及价格。</p></>}
+      <p className="v3-footnote">模板更新不追改已创建实例；购买时仍会核验资源、配额、模拟余额及价格。</p></>}</>}
   </div>;
 }
 
