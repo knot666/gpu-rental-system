@@ -5,7 +5,7 @@ import type { Identity } from '@gridline/contracts';
 import { AuthError, AuthService } from '../auth/auth.service';
 import { DbService } from '../db/db.service';
 
-type Kind = 'initial_grant' | 'reversal' | 'rental_charge' | 'daily_prepay' | 'daily_refund';
+type Kind = 'initial_grant' | 'reversal' | 'rental_charge' | 'daily_prepay' | 'daily_refund' | 'image_charge';
 interface Posted { id: string; kind: Kind; targetUserId: string; amountMinor: string; balanceBeforeMinor: string; balanceAfterMinor: string; occurredAt: Date; reason: string; actorUserId: string; originalTransactionId: string | null }
 const hash = (text: string) => createHash('sha256').update(text).digest();
 const invalid = () => new AuthError(400, 'INVALID_INPUT', '金额、学生、原因或幂等键无效');
@@ -121,8 +121,11 @@ export class WalletService {
         }
       }
       if (!prepared?.rows[0]?.allowed) throw new AuthError(409, 'BILLING_PENDING', '账务待核，暂缓冲正');
+      // Settle accrued image fees in their own transaction, even if the
+      // reversal later fails its available balance check.
+      await this.db.query('SELECT image_bill($1)', [normalizedTarget]);
     }
-    return this.db.transaction(async client => {
+    const posted = await this.db.transaction(async client => {
       // 先抢占全局幂等键，再锁目标用户行和钱包；冲突请求会等待胜者提交。
       const prior = await client.query<{ request_hash: Buffer; result: Posted }>(
         'SELECT request_hash,result FROM wallet_idempotency WHERE key_hash=$1', [keyHash]);
@@ -136,6 +139,7 @@ export class WalletService {
       const target = await client.query<{ eligible: boolean }>('SELECT wallet_lock_student($1) AS eligible', [normalizedTarget]);
       if (!target.rows[0]?.eligible) throw new AuthError(404, 'NOT_FOUND', '学生账号不存在');
       await client.query('INSERT INTO wallet_accounts(user_id) VALUES ($1) ON CONFLICT DO NOTHING', [normalizedTarget]);
+      if (kind === 'reversal') await client.query('SELECT image_bill_current($1)', [normalizedTarget]);
       const wallet = await client.query<{ balance_minor: string; reserved_minor: string; last_sequence: string }>('SELECT balance_minor,reserved_minor,last_sequence FROM wallet_accounts WHERE user_id=$1 FOR UPDATE', [normalizedTarget]);
       const before = BigInt(wallet.rows[0].balance_minor);
       const amount = BigInt(amountMinor);
@@ -171,6 +175,13 @@ export class WalletService {
         [keyHash, requestHash, id, JSON.stringify(result)]);
       return result;
     });
+    if (kind === 'initial_grant') {
+      // The grant is already committed. Rental renewal takes its domain locks before
+      // the image account and wallet; a pending rental leaves recovery to the Worker.
+      try { await this.db.query('SELECT image_resume($1)',[normalizedTarget]); }
+      catch (error) { console.error('镜像补发后恢复待重试',normalizedTarget,error); }
+    }
+    return posted;
   }
   private replay(row: { request_hash: Buffer; result: Posted }, expected: Buffer) {
     if (!row.request_hash.equals(expected)) throw new AuthError(409, 'IDEMPOTENCY_CONFLICT', '幂等键已用于不同请求');

@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, EmptyState, LoadingState } from './components';
 
-type RecordRow = { id: string; kind: 'initial_grant' | 'reversal' | 'rental_charge' | 'daily_prepay' | 'daily_refund'; targetUserId?: string; targetEmail?: string;
+type RecordRow = { id: string; kind: 'initial_grant' | 'reversal' | 'rental_charge' | 'daily_prepay' | 'daily_refund' | 'image_charge'; targetUserId?: string; targetEmail?: string;
   actorUserId?: string; amountMinor: string; reason: string; occurredAt: string; originalTransactionId: string | null; rentalId?: string | null };
 const ledgerLabels: Record<RecordRow['kind'], string> = {
-  initial_grant:'模拟余额发放', reversal:'模拟余额冲正', rental_charge:'租借按秒费用', daily_prepay:'按天 GPU 全额预扣', daily_refund:'按天 GPU 主动退租退款',
+  initial_grant:'模拟余额发放', reversal:'模拟余额冲正', rental_charge:'租借按秒费用', daily_prepay:'按天 GPU 全额预扣', daily_refund:'按天 GPU 主动退租退款', image_charge:'个人镜像存储秒费',
 };
 type ReservationEvent = { id:string; rentalId:string; deltaMinor:string; occurredAt:string; reason:string };
 type Recipient = { id: string; email: string };

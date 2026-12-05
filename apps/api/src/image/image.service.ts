@@ -37,8 +37,15 @@ export class ImageService {
       typeof body.name!=='string' || body.name.trim().length<2 || body.name.trim().length>120)
       throw new AuthError(400,'INVALID_INPUT','镜像名称或来源实例无效');
     try {
+      const keyHash=digest(key),requestHash=digest(JSON.stringify({instanceId:body.instanceId,name:body.name.trim()}));
+      const replay=await this.db.query<{result:unknown}>('SELECT private_image_save_replay($1,$2,$3) AS result',[user.id,keyHash,requestHash]);
+      if(replay.rows[0]?.result!=null)return replay.rows[0].result;
+      const owned=await this.db.query<{owned:boolean}>('SELECT image_source_owned($1,$2,false) AS owned',[user.id,body.instanceId]);
+      if (!owned.rows[0]?.owned) throw new AuthError(404,'NOT_FOUND','来源实例不存在或不属于本人');
+      // Rental renewals commit before the image account and wallet are locked.
+      await this.db.query('SELECT image_bill($1)', [user.id]);
       const rows=await this.db.query<{result:unknown}>('SELECT private_image_save($1,$2,$3,$4,$5) AS result',
-        [user.id,body.instanceId,body.name.trim(),digest(key),digest(JSON.stringify({instanceId:body.instanceId,name:body.name.trim()}))]);
+        [user.id,body.instanceId,body.name.trim(),keyHash,requestHash]);
       return rows.rows[0].result;
     } catch(error) {
       const cause=error as {code?:string;message?:string};

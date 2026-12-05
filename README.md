@@ -32,6 +32,15 @@ GRANT gridline_retention_worker TO gridline_retention_service;
 
 本阶段的 `cleaned` 是实例不可再恢复且释放平台存储配额，不代表实际物理擦除。提醒仅通过站内列表投递；邮箱和 Epic 8.2 统一通知中心尚未接入。真实 PostgreSQL 与 Chrome 的隔离验证见 `tests/retention-cleanup.integration.test.mjs`、`tests/browser.retention-cleanup.test.mjs`；测试账号、失败注入和测试库不得用于生产。
 
+### 个人镜像计费 Worker（Story 7.3 内部验收）
+
+迁移至 `024_image_billing.sql` 后，数据库管理员创建独立登录账号并授予受限 `gridline_rental_worker` 权限组。将连接串填入 `IMAGE_WORKER_DATABASE_URL`，构建 API 后以独立常驻进程运行 `npm run worker:image`，并交由服务管理器在崩溃后重启。`IMAGE_WORKER_POLL_MS` 为扫描间隔，范围 1000–30000 毫秒，默认 3000；每个成功领取的账户至少间隔 30 秒才再次扫描。Worker 使用 30 秒租约和领取令牌，过期任务不会覆盖新领取者的重试状态。API、镜像 Worker 和迁移账号分别使用独立凭据。未部署此 Worker 时，钱包交易仍会同步结清相关镜像费，但静置账户不会持续计费或自动冻结。
+
+```sql
+CREATE ROLE gridline_image_service LOGIN PASSWORD '<独立随机密码>';
+GRANT gridline_rental_worker TO gridline_image_service;
+```
+
 应用账号由管理员在交互终端创建：
 
 ```bash

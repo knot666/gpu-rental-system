@@ -3,8 +3,9 @@ import { EmptyState, ErrorState, LoadingState } from './components';
 
 export type TemplateVersion = { id:string; code:string; title:string; version:number; createdAt:string };
 export const templateLabel = (item: Pick<TemplateVersion,'code'|'title'|'version'>) => `${item.title} · ${item.code} / v${item.version}`;
-type PrivateImage = {id:string;name:string;sizeGiB:number;sourceInstanceId:string;sourceServerId:string;sourceDataState:string;createdAt:string;templateTitle:string;templateVersion:number};
-type ImageLibrary = {account:{quotaGiB:number;usedGiB:number;remainingGiB:number;notice:string};images:PrivateImage[]};
+type PrivateImage = {id:string;name:string;sizeGiB:number;sourceInstanceId:string;sourceServerId:string;sourceDataState:string;createdAt:string;templateTitle:string;templateVersion:number;templateVersionId:string};
+type ImageLibrary = {account:{quotaGiB:number;usedGiB:number;remainingGiB:number;notice:string;billingState:'active'|'frozen';rateMinorPerGiBHour:string;chargedMinor:string;frozenAt:string|null;resumedAt:string|null};images:PrivateImage[]};
+const imageTime=(value:string|null)=>value?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'medium'}).format(new Date(value)):'—';
 
 async function templates(admin:boolean):Promise<TemplateVersion[]> {
   const response=await fetch(`/api/v1/${admin?'admin':'student'}/templates`,{credentials:'same-origin',cache:'no-store'});
@@ -45,11 +46,18 @@ export function StudentTemplatesPage({userId,onMarket}:{userId:string;onMarket:(
     }).catch(cause=>{if(active)setImageError(cause.message)});
     return()=>{active=false};
   },[imageRevision]);
+  useEffect(()=>{if(tab!=='images'||images?.account.billingState!=='frozen')return;
+    const timer=window.setInterval(()=>{void fetch('/api/v1/student/images',{credentials:'same-origin',cache:'no-store'})
+      .then(response=>response.ok?response.json():null).then(body=>{if(body?.account&&Array.isArray(body.images))setImages(body as ImageLibrary)})
+      .catch(()=>undefined)},10000);
+    return()=>window.clearInterval(timer);
+  },[tab,images?.account.billingState]);
   return <div className="v3-page"><div className="v3-head"><div><div className="v3-eyebrow">ENVIRONMENTS / 预设环境</div><h1>镜像与运行环境。</h1><p>选择已发布的预设环境创建虚拟实例。来源版本在创建时固定。</p></div><button className="v3-quiet" onClick={onMarket}>浏览算力市场 ↗</button></div>
     <div className="v3-tabline"><button className={tab==='templates'?'active':''} aria-pressed={tab==='templates'} onClick={()=>setTab('templates')}>预设环境模板</button><button className={tab==='images'?'active':''} aria-pressed={tab==='images'} onClick={()=>setTab('images')}>个人镜像</button></div>
-    {tab==='images'?<><div className="v3-library-lead"><div><span>个人镜像额度</span><strong>{images?`${images.account.usedGiB} / ${images.account.quotaGiB} GiB`:'读取中'}</strong></div><div><span>可用额度</span><strong>{images?`${images.account.remainingGiB} GiB`:'—'}</strong></div><div><span>状态</span><strong>只读 · 正式入口未开放</strong></div></div>
-      {imageError?<ErrorState description={imageError} onRetry={()=>retryImages(value=>value+1)}/>:images===null?<LoadingState label="读取个人镜像与额度…"/>:images.images.length===0?<EmptyState description="暂无个人镜像。正式保存入口将在后续验收完成后开放。"/>:images.images.map(image=><div className="v3-library-row" key={image.id}><div><b>{image.name}</b><span className="sub">本人私有 · 虚拟环境快照</span></div><div>{image.sourceServerId} / {image.sourceInstanceId.slice(0,8)}<span className="sub">实例来源 · {image.templateTitle} / v{image.templateVersion}</span></div><div>{image.sizeGiB} GiB</div><div>只读<span className="sub">{image.sourceDataState==='cleaned'?'来源已清理':'来源可追溯'}</span></div><div><span className="sub">正式使用待开放</span></div></div>)}
-      <p className="notice" role="status">个人镜像保存与使用将在 Story 7.3 的计费、冻结和资金门禁完成验收后开放。当前页面仅展示已保存的虚拟快照，不产生镜像存储费用。</p>
+    {tab==='images'?<><div className="v3-library-lead"><div><span>个人镜像总量 / 额度</span><strong>{images?`${images.account.usedGiB} / ${images.account.quotaGiB} GiB`:'读取中'}</strong></div><div><span>可用额度</span><strong>{images?`${images.account.remainingGiB} GiB`:'—'}</strong></div><div><span>累计镜像费</span><strong>{images?`${(Number(images.account.chargedMinor)/100).toFixed(2)} 币`:'—'}</strong></div><div><span>计费状态</span><strong>{images?.account.billingState==='frozen'?'已冻结 · 只读':'计费中 · 正式入口未开放'}</strong></div></div>
+      {images&&<p className={images.account.billingState==='frozen'?'notice bad':'notice'} role="status">费率 {Number(images.account.rateMinorPerGiBHour)} 分/GiB·小时（{(Number(images.account.rateMinorPerGiBHour)/100).toFixed(3)} 币/GiB·小时），按本人镜像总量与实际秒数累计。冻结时间：{imageTime(images.account.frozenAt)}；最近恢复：{imageTime(images.account.resumedAt)}。{images.account.billingState==='frozen'?'请联系管理员补发模拟余额；旧镜像只读保留，冻结期间不收费。':'补发后从恢复时刻继续计费。'}</p>}
+      {imageError?<ErrorState description={imageError} onRetry={()=>retryImages(value=>value+1)}/>:images===null?<LoadingState label="读取个人镜像与额度…"/>:images.images.length===0?<EmptyState description="暂无个人镜像。正式保存入口将在后续验收完成后开放。"/>:images.images.map(image=><div className="v3-library-row" key={image.id}><div><b>{image.name}</b><span className="sub">本人私有 · 虚拟环境快照</span></div><div>{image.sourceServerId} / {image.sourceInstanceId.slice(0,8)}<span className="sub">实例来源 · {image.templateTitle} / v{image.templateVersion}</span></div><div>{image.sizeGiB} GiB</div><div>只读<span className="sub">{image.sourceDataState==='cleaned'?'来源已清理':'来源可追溯'}</span></div><div>{import.meta.env.VITE_INTERNAL_IMAGES==='true'&&images.account.billingState==='active'?<button className="v3-linkbtn" onClick={()=>{sessionStorage.setItem(`gridline:selected-image:${userId}`,image.id);sessionStorage.setItem(`gridline:selected-template:${userId}`,image.templateVersionId);onMarket()}}>内部验收使用 ↗</button>:<span className="sub">正式使用待开放</span>}</div></div>)}
+      <p className="notice" role="status">个人镜像已按存储占用模拟计费。保存与使用正式入口待 Story 7.4 删除与调额闭环通过后开放；当前仅显示已有快照。</p>
       </>:<>
     {error?<ErrorState description={error} onRetry={retry}/>:items===null?<LoadingState label="读取预设环境版本…"/>:items.length===0?<div role="status"><EmptyState description="暂无可用模板。请联系管理员发布版本。"/><button className="v3-quiet" onClick={retry}>重试读取</button></div>:<>
       <div className="v3-library-lead"><div><span>来源类型</span><strong>平台预设</strong></div><div><span>版本</span><strong>创建时固定</strong></div><div><span>适用</span><strong>GPU / 独立无卡</strong></div></div>

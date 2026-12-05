@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID, scrypt } from 'node:crypto';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { URLSearchParams } from 'node:url';
 import { before, after, test } from 'node:test';
 import pg from 'pg';
@@ -99,10 +100,12 @@ test('镜像来源三模式购买、原机恢复及关闭门禁',{timeout:60000}
    SELECT $1,'低余额镜像',size_gib,template_version_id,source_instance_id,source_server_id,source_created_at,snapshot
    FROM private_images WHERE id=$2 RETURNING id`,[other.id,image.id])).rows[0];
  const noFundsQuote=await call('/student/rentals/quote/s03?'+new URLSearchParams({...spec('hour',image.sizeGiB),templateVersionId:image.templateVersionId,imageId:noFundsImage.id}),other);
- assert.equal(noFundsQuote.status,200);
+ assert.equal(noFundsQuote.status,409);assert.match(noFundsQuote.body.message,/余额不足|冻结/);
  const beforeNoFundsCapacity=(await pool.query("SELECT gpu_occupied,cpu_occupied,memory_gib_occupied,storage_gib_occupied FROM server_capacity WHERE id='s03'")).rows[0];
+ const baseQuote=await call('/student/rentals/quote/s03?'+new URLSearchParams({...spec('hour',image.sizeGiB),templateVersionId:image.templateVersionId}),other);
+ assert.equal(baseQuote.status,200);
  const noFundsOrder=await call('/student/rentals',other,{serverId:'s03',mode:'hour',...spec('hour',image.sizeGiB),
-  priceVersionId:noFundsQuote.body.priceVersionId,templateVersionId:image.templateVersionId,imageId:noFundsImage.id});
+  priceVersionId:baseQuote.body.priceVersionId,templateVersionId:image.templateVersionId,imageId:noFundsImage.id});
  assert.equal(noFundsOrder.status,409);assert.match(noFundsOrder.body.message,/余额不足/);
  assert.equal((await pool.query('SELECT count(*)::int AS n FROM hourly_rentals WHERE user_id=$1',[other.id])).rows[0].n,0);
  assert.equal((await pool.query('SELECT count(*)::int AS n FROM rental_instances WHERE user_id=$1',[other.id])).rows[0].n,0);
@@ -171,4 +174,152 @@ test('镜像来源三模式购买、原机恢复及关闭门禁',{timeout:60000}
  const blocked=await call('/student/rentals',student,{...proposal,mode:'none',gpu:0,priceVersionId:candidate.body.priceVersionId});assert.equal(blocked.status,403);
  const stillVisible=await call('/student/images',student);assert.equal(stillVisible.status,200);
  process.env.ENABLE_INTERNAL_IMAGES='true';
+});
+
+test('聚合秒费幂等、资金边界冻结与补发恢复',{timeout:60000},async()=>{
+ const grant=await call('/admin/wallet/grants',admin,{targetUserId:other.id,amountMinor:'3',reason:'镜像秒费边界测试'});
+ assert.equal(grant.status,201,JSON.stringify(grant.body));
+ const start=(await pool.query("UPDATE image_accounts SET billed_through=date_trunc('second',clock_timestamp()),carried_units=0 WHERE user_id=$1 RETURNING billed_through",[other.id])).rows[0].billed_through;
+ const at=seconds=>new Date(start.getTime()+seconds*1000);
+ const bill=async seconds=>(await pool.query('SELECT image_bill_locked($1,$2) AS result',[other.id,at(seconds)])).rows[0].result;
+ assert.deepEqual((await Promise.all([bill(1000),bill(1000)])).map(result=>result.chargedMinor).sort(),['0','1']);
+ assert.equal((await bill(3000)).chargedMinor,'2');
+ const frozen=await bill(4500);assert.equal(frozen.frozen,true);
+ const account=(await pool.query('SELECT charged_minor,frozen_at,billed_through FROM image_accounts WHERE user_id=$1',[other.id])).rows[0];
+ assert.equal(account.charged_minor,'3');assert.ok(account.frozen_at);assert.equal(account.frozen_at.toISOString(),account.billed_through.toISOString());
+ assert.equal(account.frozen_at.toISOString(),at(4000).toISOString(),'资金只能支付至第 4 个整币阈值');
+ assert.equal((await pool.query('SELECT balance_minor FROM wallet_accounts WHERE user_id=$1',[other.id])).rows[0].balance_minor,'0');
+ assert.equal((await pool.query("SELECT count(*)::int AS n,coalesce(sum(amount_minor),0)::text AS amount FROM wallet_transactions WHERE target_user_id=$1 AND kind='image_charge'",[other.id])).rows[0].amount,'3');
+ assert.equal((await pool.query('SELECT count(*)::int AS n FROM image_billing_periods WHERE user_id=$1 AND charged_minor>0',[other.id])).rows[0].n,2);
+ assert.equal((await bill(9000)).frozen,true);
+ assert.equal((await pool.query('SELECT charged_minor,billed_through FROM image_accounts WHERE user_id=$1',[other.id])).rows[0].charged_minor,'3');
+ const frozenQuote=await call('/student/rentals/quote/s03?'+new URLSearchParams({...spec('hour',2),templateVersionId:globalThis.savedImage.templateVersionId,imageId:(await pool.query('SELECT id FROM private_images WHERE user_id=$1 LIMIT 1',[other.id])).rows[0].id}),other);
+ assert.equal(frozenQuote.status,409);
+ const refill=await call('/admin/wallet/grants',admin,{targetUserId:other.id,amountMinor:'100000',reason:'恢复镜像账户'});
+ assert.equal(refill.status,201,JSON.stringify(refill.body));
+ const resumed=(await call('/student/images',other)).body.account;
+ assert.equal(resumed.billingState,'active');assert.ok(resumed.resumedAt);
+ assert.equal(resumed.billedThrough,resumed.resumedAt,'补发时重新起算，冻结区间不追缴');
+ assert.equal((await pool.query('SELECT charged_minor FROM image_accounts WHERE user_id=$1',[other.id])).rows[0].charged_minor,'3');
+ const ownImage=(await pool.query('SELECT id,size_gib AS "sizeGiB",template_version_id::text AS "templateVersionId" FROM private_images WHERE user_id=$1 LIMIT 1',[other.id])).rows[0];
+ const order=await buy(other,'none',ownImage);assert.equal(order.status,201,JSON.stringify(order.body));
+ const usableQuote=await call('/student/rentals/quote/s03?'+new URLSearchParams({...spec('none',2),mode:'none',templateVersionId:ownImage.templateVersionId,imageId:ownImage.id}),other);
+ assert.equal(usableQuote.status,200);
+ await pool.query('UPDATE image_accounts SET quota_gib=8 WHERE user_id=$1',[other.id]);
+ const saveKey=randomUUID(),saveBody={instanceId:order.body.instanceId,name:'冻结前已提交镜像'};
+ const saved=await call('/student/images',other,saveBody,saveKey);assert.equal(saved.status,201,JSON.stringify(saved.body));
+ const purchaseKey=randomUUID(),purchaseBody={serverId:'s03',mode:'none',...spec('none',2),priceVersionId:usableQuote.body.priceVersionId,templateVersionId:ownImage.templateVersionId,imageId:ownImage.id};
+ const purchased=await call('/student/rentals',other,purchaseBody,purchaseKey);assert.equal(purchased.status,201,JSON.stringify(purchased.body));
+ await pool.query('UPDATE image_accounts SET frozen_at=clock_timestamp() WHERE user_id=$1',[other.id]);
+ assert.deepEqual((await call('/student/images',other,saveBody,saveKey)).body,saved.body);
+ assert.equal((await call('/student/images',other,{...saveBody,name:'更改请求'},saveKey)).status,409);
+ assert.deepEqual((await call('/student/rentals',other,purchaseBody,purchaseKey)).body,purchased.body);
+ assert.equal((await call('/student/rentals',other,{...purchaseBody,cpu:2},purchaseKey)).status,409);
+ assert.equal((await call('/student/images',other,{instanceId:order.body.instanceId,name:'冻结后禁止保存'})).status,409);
+ assert.equal((await call('/student/rentals/quote/s03?'+new URLSearchParams({...spec('none',2),mode:'none',templateVersionId:ownImage.templateVersionId,imageId:ownImage.id}),other)).status,409);
+ const blockedPurchase=await call('/student/rentals',other,{serverId:'s03',mode:'none',...spec('none',2),priceVersionId:usableQuote.body.priceVersionId,templateVersionId:ownImage.templateVersionId,imageId:ownImage.id});
+ assert.equal(blockedPurchase.status,409);
+ const {runImageWorkerOnce}=await import('../apps/api/dist/worker/image-worker.js');
+ const workerRole='gridline_image_worker_'+randomBytes(5).toString('hex'),workerSecret=randomBytes(32).toString('hex');
+ await pool.query(`CREATE ROLE ${workerRole} LOGIN PASSWORD '${workerSecret}'`);
+ await pool.query(`GRANT gridline_rental_worker TO ${workerRole}`);
+ const workerUrl=new URL(process.env.DATABASE_URL);workerUrl.username=workerRole;workerUrl.password=workerSecret;
+ let worked;
+ try{worked=await runImageWorkerOnce(workerUrl.href,100)}finally{await pool.query(`DROP ROLE ${workerRole}`)}
+ assert.ok(worked.some(item=>item.userId===other.id&&item.status==='resumed'),JSON.stringify(worked));
+ assert.equal((await call('/student/images',other)).body.account.billingState,'active');
+});
+
+test('多镜像总量计费且不动租借预留',{timeout:60000},async()=>{
+ const state=(await pool.query('SELECT used_gib FROM image_accounts WHERE user_id=$1',[student.id])).rows[0];
+ assert.equal(state.used_gib,6);
+ const before=(await pool.query('SELECT balance_minor,reserved_minor FROM wallet_accounts WHERE user_id=$1',[student.id])).rows[0];
+ assert.ok(BigInt(before.reserved_minor)>0n);
+ const start=(await pool.query("UPDATE image_accounts SET billed_through=date_trunc('second',clock_timestamp()),carried_units=0 WHERE user_id=$1 RETURNING billed_through",[student.id])).rows[0].billed_through;
+ const at=new Date(start.getTime()+1000*1000);
+ const [one,two]=await Promise.all([pool.query('SELECT image_bill_locked($1,$2) AS result',[student.id,at]),pool.query('SELECT image_bill_locked($1,$2) AS result',[student.id,at])]);
+ assert.deepEqual([one.rows[0].result.chargedMinor,two.rows[0].result.chargedMinor].sort(),['0','3']);
+ const after=(await pool.query('SELECT balance_minor,reserved_minor FROM wallet_accounts WHERE user_id=$1',[student.id])).rows[0];
+ assert.equal(BigInt(before.balance_minor)-BigInt(after.balance_minor),3n);
+ assert.equal(after.reserved_minor,before.reserved_minor);
+ assert.ok(BigInt(after.balance_minor)>=BigInt(after.reserved_minor));
+ const trace=(await pool.query("SELECT p.id,p.used_gib,p.charged_minor,t.amount_minor FROM image_billing_periods p JOIN wallet_transactions t ON t.image_billing_period_id=p.id WHERE p.user_id=$1 AND t.kind='image_charge' ORDER BY p.id DESC LIMIT 1",[student.id])).rows[0];
+ assert.equal(trace.used_gib,6);assert.equal(trace.charged_minor,'3');assert.equal(trace.amount_minor,'3');
+ const unlinked=(await pool.query(`INSERT INTO image_billing_periods(user_id,starts_at,ends_at,used_gib,rate_minor_per_gib_hour,
+  carry_before,carry_after,charged_minor) VALUES($1,clock_timestamp(),clock_timestamp()+interval '1 second',6,1.8,0,0,3) RETURNING id`,[student.id])).rows[0];
+ const invalidLink=(kind,owner,amount,period)=>pool.query(`INSERT INTO wallet_transactions(id,kind,target_user_id,actor_user_id,amount_minor,reason,occurred_at,wallet_sequence,image_billing_period_id)
+   VALUES($1,$2,$3,$3,$4,'镜像账本约束测试',clock_timestamp(),999999,$5)`,[randomUUID(),kind,owner,amount,period]);
+ await assert.rejects(invalidLink('image_charge',student.id,'3',null),error=>error.code==='23514');
+ await assert.rejects(invalidLink('initial_grant',student.id,'3',unlinked.id),error=>error.code==='23514');
+ await assert.rejects(invalidLink('image_charge',other.id,'3',unlinked.id),error=>error.code==='23503');
+ await assert.rejects(invalidLink('image_charge',student.id,'4',unlinked.id),error=>error.code==='23503');
+});
+
+test('保存等待钱包时不持镜像锁，计费可并发完成',{timeout:60000},async()=>{
+ const instance=(await pool.query("SELECT id FROM rental_instances WHERE user_id=$1 AND data_state<>'cleaned' ORDER BY created_at DESC LIMIT 1",[student.id])).rows[0].id;
+ await pool.query('UPDATE image_accounts SET quota_gib=100 WHERE user_id=$1',[student.id]);
+ const holder=await pool.connect(),probe=await pool.connect();
+ try{
+  await holder.query('BEGIN');
+  await holder.query('SELECT 1 FROM wallet_accounts WHERE user_id=$1 FOR UPDATE',[student.id]);
+  const save=runtime.query('SELECT private_image_save($1,$2,$3,$4,$5) AS result',
+   [student.id,instance,'钱包锁顺序并发保存',randomBytes(32),randomBytes(32)]);
+  let waiting=false;
+  for(let i=0;i<40;i++){
+   waiting=(await probe.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE query LIKE 'SELECT private_image_save(%' AND wait_event_type='Lock') AS waiting")).rows[0].waiting;
+   if(waiting)break;
+   await delay(25);
+  }
+  assert.equal(waiting,true,'保存事务已在钱包行锁处等待');
+  await probe.query('BEGIN');
+  await probe.query('SELECT 1 FROM image_accounts WHERE user_id=$1 FOR UPDATE NOWAIT',[student.id]);
+  await probe.query('COMMIT');
+  const billing=pool.query('SELECT image_bill_locked($1,clock_timestamp())',[student.id]);
+  await holder.query('COMMIT');
+  const [saved]=await Promise.all([save,billing]);
+  assert.ok(saved.rows[0].result.id);
+ }finally{await holder.query('ROLLBACK').catch(()=>undefined);await probe.query('ROLLBACK').catch(()=>undefined);holder.release();probe.release()}
+});
+
+test('冲正与非镜像购买先结清已累计镜像费',{timeout:60000},async()=>{
+ const owner=await account('student');
+ const grant=await call('/admin/wallet/grants',admin,{targetUserId:owner.id,amountMinor:'1000',reason:'镜像费冲正测试'});
+ assert.equal(grant.status,201,JSON.stringify(grant.body));
+ await pool.query("INSERT INTO image_accounts(user_id,used_gib,billed_through) VALUES($1,2,clock_timestamp()-interval '2000 seconds')",[owner.id]);
+ const reversal=await call('/admin/wallet/reversals',admin,{targetUserId:owner.id,amountMinor:'1000',reason:'冲正测试',originalTransactionId:grant.body.id});
+ assert.equal(reversal.status,422,JSON.stringify(reversal.body));
+ const settled=(await pool.query('SELECT charged_minor FROM image_accounts WHERE user_id=$1',[owner.id])).rows[0];
+ assert.ok(BigInt(settled.charged_minor)>0n);
+ const charges=(await pool.query("SELECT coalesce(sum(amount_minor),0)::text AS amount FROM wallet_transactions WHERE target_user_id=$1 AND kind='image_charge'",[owner.id])).rows[0];
+ assert.equal(charges.amount,settled.charged_minor);
+ await pool.query("UPDATE image_accounts SET billed_through=clock_timestamp()-interval '2000 seconds' WHERE user_id=$1",[owner.id]);
+ const before=BigInt((await pool.query('SELECT balance_minor FROM wallet_accounts WHERE user_id=$1',[owner.id])).rows[0].balance_minor);
+ const order=await buy(owner,'none');assert.equal(order.status,201,JSON.stringify(order.body));
+ const after=BigInt((await pool.query('SELECT balance_minor FROM wallet_accounts WHERE user_id=$1',[owner.id])).rows[0].balance_minor);
+ assert.ok(after<before);
+ assert.ok(BigInt((await pool.query('SELECT charged_minor FROM image_accounts WHERE user_id=$1',[owner.id])).rows[0].charged_minor)>BigInt(settled.charged_minor));
+});
+
+test('失败账户退避且满额领取不会饿死后续用户',{timeout:60000},async()=>{
+ const owners=[];
+ for(let i=0;i<101;i++){
+  const id=randomUUID();owners.push(id);
+  await pool.query('INSERT INTO auth_users(id,email,password_hash) VALUES($1,$2,$3)',[id,`claim-${id}@example.test`,'test-only']);
+  await pool.query('INSERT INTO wallet_accounts(user_id) VALUES($1)',[id]);
+  await pool.query("INSERT INTO image_accounts(user_id,used_gib,billed_through) VALUES($1,1,clock_timestamp()-interval '1 day')",[id]);
+ }
+ const first=(await pool.query('SELECT * FROM image_due_users(100)')).rows;
+ assert.equal(first.length,100);
+ const second=(await pool.query('SELECT * FROM image_due_users(100)')).rows;
+ assert.ok(second.some(row=>owners.includes(row.user_id)));
+ await pool.query("UPDATE image_accounts SET next_billing_attempt_at=clock_timestamp()-interval '1 second' WHERE user_id=$1",[first[0].user_id]);
+ const reclaimed=(await pool.query('SELECT * FROM image_due_users(100)')).rows.find(row=>row.user_id===first[0].user_id);
+ assert.ok(reclaimed);assert.notEqual(reclaimed.claim_token,first[0].claim_token);
+ await pool.query('SELECT image_billing_attempt_finished($1,$2,false)',[first[0].user_id,first[0].claim_token]);
+ assert.equal((await pool.query('SELECT billing_claim_token FROM image_accounts WHERE user_id=$1',[first[0].user_id])).rows[0].billing_claim_token,reclaimed.claim_token);
+ for(const row of first)await pool.query('SELECT image_billing_attempt_finished($1,$2,false)',[row.user_id,row.claim_token]);
+ await pool.query('SELECT image_billing_attempt_finished($1,$2,false)',[reclaimed.user_id,reclaimed.claim_token]);
+ const failure=(await pool.query('SELECT billing_failures,next_billing_attempt_at>clock_timestamp() AS deferred FROM image_accounts WHERE user_id=$1',[first[0].user_id])).rows[0];
+ assert.equal(failure.billing_failures,1);assert.equal(failure.deferred,true);
+ assert.ok(!(await pool.query('SELECT user_id FROM image_due_users(100)')).rows.some(row=>row.user_id===first[0].user_id));
 });

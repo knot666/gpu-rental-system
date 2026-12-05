@@ -95,6 +95,11 @@ export class RentalService {
     if (query.imageId !== undefined && process.env.ENABLE_INTERNAL_IMAGES !== 'true')
       throw new AuthError(403,'IMAGE_NOT_OPEN','个人镜像使用仅在隔离内部验收环境开放');
     try {
+      if (query.imageId !== undefined) {
+        const owned=await this.db.query<{owned:boolean}>('SELECT image_source_owned($1,$2,true) AS owned',[user.id,query.imageId]);
+        if (!owned.rows[0]?.owned) throw new AuthError(404,'NOT_FOUND','镜像不存在或不属于本人');
+      }
+      if (query.imageId !== undefined) await this.db.query('SELECT image_bill($1)',[user.id]);
       const result = query.imageId !== undefined
         ? await this.db.query<{ rental_quote: unknown }>('SELECT rental_quote($1,$2,$3,$4,$5,$6,$7::integer,$8::bigint,$9::uuid)',[user.id,server,...spec,days,query.templateVersionId,query.imageId])
         : query.templateVersionId === undefined
@@ -147,11 +152,21 @@ export class RentalService {
       ...(body.imageId===undefined?{}:{imageId:body.imageId}) };
     const request = days === null ? draft : { ...draft,days };
     try {
+      const keyHash=digest(key),requestHash=digest(JSON.stringify(request));
+      if (body.imageId !== undefined) {
+        const replay=await this.db.query<{result:unknown}>('SELECT rental_purchase_replay($1,$2,$3) AS result',[user.id,keyHash,requestHash]);
+        if(replay.rows[0]?.result!=null)return replay.rows[0].result;
+      }
+      if (body.imageId !== undefined) {
+        const owned=await this.db.query<{owned:boolean}>('SELECT image_source_owned($1,$2,true) AS owned',[user.id,body.imageId]);
+        if (!owned.rows[0]?.owned) throw new AuthError(404,'NOT_FOUND','镜像不存在或不属于本人');
+      }
+      if (body.imageId !== undefined) await this.db.query('SELECT image_bill($1)',[user.id]);
       const result = await this.retry(()=>this.db.query<{ rental_purchase: unknown }>(
         body.imageId===undefined
           ? 'SELECT rental_purchase($1,$2,$3,$4,$5,$6,$7::bigint,$8::bigint,$9,$10,$11::integer)'
           : 'SELECT rental_purchase($1,$2,$3,$4,$5,$6,$7::bigint,$8::bigint,$9,$10,$11::integer,NULL::uuid,$12::uuid)',
-        [user.id,body.serverId,gpu,cpu,memory,storage,body.priceVersionId,body.templateVersionId,digest(key),digest(JSON.stringify(request)),days,...(body.imageId===undefined?[]:[body.imageId])]));
+        [user.id,body.serverId,gpu,cpu,memory,storage,body.priceVersionId,body.templateVersionId,keyHash,requestHash,days,...(body.imageId===undefined?[]:[body.imageId])]));
       return result.rows[0].rental_purchase;
     } catch (error) { translated(error); }
   }
