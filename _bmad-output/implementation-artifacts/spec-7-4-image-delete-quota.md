@@ -2,9 +2,10 @@
 title: 'Story 7.4 删除个人镜像与管理额度'
 type: 'feature'
 created: '2026-12-05'
-status: 'ready-for-dev'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
+baseline_commit: '9873f0bff65587d26be8b0dad33544b8c2b1fb98'
 context:
   - '_bmad-output/implementation-artifacts/epic-7-context.md'
   - '_bmad-output/planning-artifacts/ux-designs/ux-gpu-rental-system-2026-11-25/mockups/console-visual-v4.html'
@@ -48,10 +49,10 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `db/migrations/025_image_lifecycle.sql`：墓碑删除、额度变更、同事务计费与审计、幂等及所有活跃镜像过滤。
-- [ ] `apps/api/src/image/`、`rental/`：学生删除、管理员调额、正式/内部开关与服务端权限。
-- [ ] `apps/web/src/templates.tsx`、`rental.tsx`、`main.tsx`：正式保存/使用、删除确认、管理员调额与超额/冻结提示；V4 浅深布局。
-- [ ] `tests/image.integration.test.mjs`、`tests/browser.image.test.mjs`：每个矩阵场景都真实运行；全闭环及正式开启/关闭门禁。
+- [x] `db/migrations/025_image_lifecycle.sql`：墓碑删除、额度变更、同事务计费与审计、幂等及所有活跃镜像过滤。
+- [x] `apps/api/src/image/`、`rental/`：学生删除、管理员调额、正式/内部开关与服务端权限。
+- [x] `apps/web/src/templates.tsx`、`rental.tsx`、`main.tsx`：正式保存/使用、删除确认、管理员调额与超额/冻结提示；V4 浅深布局。
+- [x] `tests/image.integration.test.mjs`、`tests/browser.image.test.mjs`：每个矩阵场景都真实运行；全闭环及正式开启/关闭门禁。
 - [ ] `story-7-4-acceptance.md`、`visual-evidence/story-7-4/`：独立验收、真实结果、PPT/BMAD 产物核对和截图。
 
 **Acceptance Criteria:**
@@ -67,9 +68,29 @@ context:
 
 ## Review Triage Log
 
+| 来源/发现 | 裁定 | 证据与处置 |
+| --- | --- | --- |
+| blind 1：公开镜像日租缺退租 | high · patch | 公开日租曾可绕过内部日租门禁，退租 UI/API 却关闭；已收紧日租购买，公开镜像开关不再开放日租。 |
+| blind 2：账户提示误称使用开放 | low · patch | 列表提示曾把保存和使用合并；已改为保存/删除与租借模式分别说明。 |
+| blind 3：删除响应丢失后刷新产生新键 | false | 成功删除后镜像列表过滤墓碑，刷新后没有可再次点击的该镜像；另已持久保存原操作键，供同页面重试。 |
+| blind 4：调额响应丢失后刷新产生新键 | medium · patch | 管理员可能以同一参数再发请求；待决操作键现存 sessionStorage，并在成功时清除。 |
+| blind 5：额度/原因校验晚于提交 | low · patch | UI 对空额度、超上限及原因长度曾未约束；现与 API 范围一致。 |
+| blind 6：冻结“只读”掩盖可删 | low · patch | 说明文字现明确冻结时不可保存/使用、仍可删除并释放额度。 |
+| blind 7：正式镜像用户看到“内部验收” | low · reject | 该句只在租借选配页且购买被服务端进一步限制；文字不影响交易结果。后续租借正式开放时统一改文案。 |
+| blind 8：删除与保存/购买竞争未测 | medium · patch | 新增并发集成场景，核对仅保留活跃来源、额度和已创建实例。 |
+| blind 9：公开日租正向测试缺失 | false | 日租现不通过公开镜像开关开放，正向路径不存在；关闭门禁测试保留。 |
+| blind 10：验收记录尚缺 | medium · patch | 开发审查时尚未进入独立验收；须由验收 Agent 测完后填真实结果。 |
+| verification-gap 1：公开日租正向测试 | false | 公开日租入口已撤回，需待日租切换/退租正式开放时再单独验收。 |
+| verification-gap 2：从未保存镜像的学生调额 | medium · patch | 新增无镜像账户调额断言，管理员列表与学生镜像页均验证 7 GiB。 |
+| edge 1：公开日租不可切换 | high · patch | 根因同 blind 1，公开日租购买已被拒绝。 |
+| edge 2：公开日租不可提前退租 | high · patch | 根因同 blind 1，公开日租购买已被拒绝。 |
+| edge 3：空额度提交为零 | low · patch | 明确拒绝空白输入，前端按钮与提交前校验一致。 |
+
 ## Design Notes
 
 镜像记录保留墓碑可同时保全审计、保存键重放和已有实例来源；列表、读、报价、购买只看未删除图。管理员缩额不删除任何镜像。`epics.md` 的 Epic 7 正式开放条件要求 Story 7.2—7.4 全部通过，与 7.3 局部“闭环后开放”文字冲突时按专门开放表执行。
+
+公开镜像保存/删除与镜像来源购买分别受门禁控制。公开镜像开关不单独开放日租：日租购买仍需独立日租门禁，完整正式开放还需切换、退租和退款入口同步验收。
 
 ## Verification
 

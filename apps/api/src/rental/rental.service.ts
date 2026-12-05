@@ -92,7 +92,8 @@ export class RentalService {
       throw new AuthError(400,'INVALID_INPUT','请选择已发布的环境模板版本');
     if (query.imageId !== undefined && (!uuid.test(query.imageId) || query.templateVersionId === undefined))
       throw new AuthError(400,'INVALID_INPUT','镜像来源及模板版本无效');
-    if (query.imageId !== undefined && process.env.ENABLE_INTERNAL_IMAGES !== 'true')
+    if (query.imageId !== undefined && process.env.ENABLE_INTERNAL_IMAGES !== 'true' &&
+      !(process.env.ENABLE_PUBLIC_IMAGES === 'true' && process.env.ENABLE_PUBLIC_IMAGE_RENTAL === 'true'))
       throw new AuthError(403,'IMAGE_NOT_OPEN','个人镜像使用仅在隔离内部验收环境开放');
     try {
       if (query.imageId !== undefined) {
@@ -129,9 +130,10 @@ export class RentalService {
   }
   async purchase(user: Identity, input: unknown, key: unknown) {
     student(user);
-    if (process.env.ENABLE_INTERNAL_RENTAL !== 'true') throw new AuthError(403,'RENTAL_NOT_OPEN','租借仅在隔离内部验收环境开放');
     if (!keyValid(key) || !input || typeof input !== 'object' || Array.isArray(input)) throw new AuthError(400,'INVALID_INPUT','购买输入或幂等键无效');
     const body = input as Record<string, unknown>;
+    const publicImageRental = body.imageId !== undefined && process.env.ENABLE_PUBLIC_IMAGES === 'true' && process.env.ENABLE_PUBLIC_IMAGE_RENTAL === 'true';
+    if (process.env.ENABLE_INTERNAL_RENTAL !== 'true' && !publicImageRental) throw new AuthError(403,'RENTAL_NOT_OPEN','租借入口尚未开放');
     if ((body.mode !== 'hour' && body.mode !== 'day' && body.mode !== 'none') || typeof body.serverId !== 'string' || !/^[a-z][a-z0-9-]{1,31}$/.test(body.serverId) ||
       typeof body.priceVersionId !== 'string' || !/^[1-9]\d{0,15}$/.test(body.priceVersionId) ||
       typeof body.templateVersionId !== 'string' || !/^[1-9]\d{0,15}$/.test(body.templateVersionId)) {
@@ -144,7 +146,7 @@ export class RentalService {
     }
     if (body.imageId !== undefined && (typeof body.imageId !== 'string' || !uuid.test(body.imageId)))
       throw new AuthError(400,'INVALID_INPUT','镜像来源无效');
-    if (body.imageId !== undefined && process.env.ENABLE_INTERNAL_IMAGES !== 'true')
+    if (body.imageId !== undefined && process.env.ENABLE_INTERNAL_IMAGES !== 'true' && !publicImageRental)
       throw new AuthError(403,'IMAGE_NOT_OPEN','个人镜像使用仅在隔离内部验收环境开放');
     const [gpu,cpu,memory,storage] = this.spec(body,body.mode as string);
     const draft = { mode:body.mode,serverId:body.serverId,gpu,cpu,memoryGiB:memory,storageGiB:storage,
@@ -201,7 +203,7 @@ export class RentalService {
   }
   async restore(user:Identity,instanceId:string,input:unknown,key:unknown) {
     student(user);
-    if(process.env.ENABLE_INTERNAL_RENTAL!=='true') throw new AuthError(403,'RENTAL_NOT_OPEN','租借仅在隔离内部验收环境开放');
+    if(process.env.ENABLE_INTERNAL_RENTAL!=='true') throw new AuthError(403,'RENTAL_NOT_OPEN','租借入口尚未开放');
     if(!uuid.test(instanceId)) throw new AuthError(404,'NOT_FOUND','原实例不存在');
     if(!keyValid(key)||!input||typeof input!=='object'||Array.isArray(input)) throw new AuthError(400,'INVALID_INPUT','恢复输入或幂等键无效');
     const body=input as Record<string,unknown>;
@@ -211,7 +213,7 @@ export class RentalService {
       throw new AuthError(400,'INVALID_INPUT','租借方式或报价版本无效');
     const days=body.mode==='day'?this.dayCount(body.days):null;
     if(body.mode==='none'&&body.days!==undefined) throw new AuthError(400,'INVALID_INPUT','独立无卡不接受租期天数');
-    if(days!==null&&process.env.ENABLE_INTERNAL_DAILY_RENTAL!=='true') throw new AuthError(403,'RENTAL_NOT_OPEN','日租仅在单独启用的内部验收环境开放');
+    if(days!==null&&process.env.ENABLE_INTERNAL_DAILY_RENTAL!=='true') throw new AuthError(403,'RENTAL_NOT_OPEN','日租入口尚未开放');
     const [gpu,cpu,memory,storage]=this.spec(body,body.mode as string);
     const request={instanceId,mode:body.mode,gpu,cpu,memoryGiB:memory,storageGiB:storage,
       priceVersionId:body.priceVersionId,templateVersionId:body.templateVersionId,...(days===null?{}:{days})};

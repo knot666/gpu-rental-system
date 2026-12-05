@@ -323,3 +323,148 @@ test('失败账户退避且满额领取不会饿死后续用户',{timeout:60000}
  assert.equal(failure.billing_failures,1);assert.equal(failure.deferred,true);
  assert.ok(!(await pool.query('SELECT user_id FROM image_due_users(100)')).rows.some(row=>row.user_id===first[0].user_id));
 });
+
+test('删除结清费用、释放额度并保留已建实例，重试与越权留审计',{timeout:60000},async()=>{
+ const owner=await account('student');
+ assert.equal((await call('/admin/wallet/grants',admin,{targetUserId:owner.id,amountMinor:'100000',reason:'删除费用测试'})).status,201);
+ const sourceOrder=await buy(owner,'none',undefined,2);assert.equal(sourceOrder.status,201,JSON.stringify(sourceOrder.body));
+ const image=await call('/student/images',owner,{instanceId:sourceOrder.body.instanceId,name:'待删除镜像'});
+ assert.equal(image.status,201,JSON.stringify(image.body));
+ const derived=await buy(owner,'none',image.body);assert.equal(derived.status,201,JSON.stringify(derived.body));
+ const deniedKey=randomUUID();
+ const denied=await call(`/student/images/${image.body.id}/delete`,other,{confirm:true},deniedKey);
+ assert.equal(denied.status,404);
+ const deniedReplay=await call(`/student/images/${image.body.id}/delete`,other,{confirm:true},deniedKey);
+ assert.equal(deniedReplay.status,denied.status);assert.equal(deniedReplay.body.code,denied.body.code);
+ assert.equal((await pool.query('SELECT count(*)::int AS n FROM private_image_delete_denials WHERE actor_user_id=$1 AND requested_image_id=$2',[other.id,image.body.id])).rows[0].n,1);
+ await pool.query("UPDATE image_accounts SET billed_through=clock_timestamp()-interval '3000 seconds' WHERE user_id=$1",[owner.id]);
+ const key=randomUUID();
+ const [one,two]=await Promise.all([
+  call(`/student/images/${image.body.id}/delete`,owner,{confirm:true},key),
+  call(`/student/images/${image.body.id}/delete`,owner,{confirm:true},key),
+  runtime.query('SELECT image_bill($1)',[owner.id])]);
+ assert.equal(one.status,201,JSON.stringify(one.body));assert.deepEqual(two.body,one.body);
+ assert.equal(one.body.status,'deleted');assert.equal(one.body.usedGiB,0);
+ assert.deepEqual((await call(`/student/images/${image.body.id}/delete`,owner,{confirm:true},key)).body,one.body);
+ assert.equal((await call(`/student/images/${randomUUID()}/delete`,owner,{confirm:true},key)).status,409);
+ assert.equal((await call(`/student/images/${image.body.id}/delete`,owner,{confirm:false},key)).status,400);
+ assert.equal((await call(`/student/images/${image.body.id}/delete`,owner,{confirm:true},randomUUID())).status,404);
+ assert.equal((await call('/student/images/'+image.body.id,owner)).status,404);
+ assert.equal((await call('/student/images',owner)).body.images.length,0);
+ const tombstone=(await pool.query('SELECT deleted_at,snapshot FROM private_images WHERE id=$1',[image.body.id])).rows[0];
+ assert.ok(tombstone.deleted_at);assert.deepEqual(tombstone.snapshot,image.body.snapshot);
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM private_image_audit WHERE image_id=$1 AND event='deleted'",[image.body.id])).rows[0].n,1);
+ const accounted=(await pool.query('SELECT used_gib,charged_minor,billed_through FROM image_accounts WHERE user_id=$1',[owner.id])).rows[0];
+ assert.equal(accounted.used_gib,0);assert.ok(BigInt(accounted.charged_minor)>0n);
+ await pool.query('SELECT image_bill_locked($1,clock_timestamp()+interval \'1 day\')',[owner.id]);
+ assert.equal((await pool.query('SELECT charged_minor FROM image_accounts WHERE user_id=$1',[owner.id])).rows[0].charged_minor,accounted.charged_minor);
+ const periods=(await pool.query('SELECT max(ends_at) AS last_end FROM image_billing_periods WHERE user_id=$1',[owner.id])).rows[0];
+ assert.ok(periods.last_end<=tombstone.deleted_at);
+ const oldInstance=await call('/student/rentals/'+derived.body.id,owner);
+ assert.equal(oldInstance.status,200);assert.equal(oldInstance.body.sourceImageId,image.body.id);
+ const quote=await call('/student/rentals/quote/s03?'+new URLSearchParams({...spec('none',2),mode:'none',templateVersionId:image.body.templateVersionId,imageId:image.body.id}),owner);
+ assert.equal(quote.status,404);
+});
+
+test('管理员调额并发保存、超额展示和审计幂等',{timeout:60000},async()=>{
+ const unused=await account('student');
+ assert.equal((await pool.query('SELECT count(*)::int AS n FROM image_accounts WHERE user_id=$1',[unused.id])).rows[0].n,0);
+ const firstQuota=await call(`/admin/image-quotas/${unused.id}`,admin,{quotaGiB:7,reason:'新学生首次配置镜像额度'});
+ assert.equal(firstQuota.status,201,JSON.stringify(firstQuota.body));
+ assert.equal((await call('/student/images',unused)).body.account.quotaGiB,7);
+ assert.equal((await call('/admin/image-quotas',admin)).body.accounts.find(a=>a.userId===unused.id).quotaGiB,7);
+ const owner=await account('student');
+ assert.equal((await call('/admin/wallet/grants',admin,{targetUserId:owner.id,amountMinor:'100000',reason:'调额测试'})).status,201);
+ const order=await buy(owner,'none',undefined,2);assert.equal(order.status,201);
+ const image=await call('/student/images',owner,{instanceId:order.body.instanceId,name:'额度存量镜像'});
+ assert.equal(image.status,201);
+ const key=randomUUID(),body={quotaGiB:1,reason:'管理员缩小学生镜像额度'};
+ const held=await pool.connect();
+ try {
+  await held.query('BEGIN');await held.query('SELECT 1 FROM image_accounts WHERE user_id=$1 FOR UPDATE',[owner.id]);
+  const changing=call(`/admin/image-quotas/${owner.id}`,admin,body,key);
+  let quotaWaiting=false;
+  for(let i=0;i<40;i++){
+   quotaWaiting=(await pool.query("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE query LIKE 'SELECT image_quota_set(%' AND wait_event_type='Lock') AS waiting")).rows[0].waiting;
+   if(quotaWaiting)break;
+   await delay(25);
+  }
+  assert.equal(quotaWaiting,true);
+  const saving=call('/student/images',owner,{instanceId:order.body.instanceId,name:'缩额竞争镜像'});
+  await held.query('COMMIT');
+  const changed=await changing;assert.equal(changed.status,201,JSON.stringify(changed.body));
+  assert.equal(changed.body.overQuotaGiB,1);
+  assert.equal((await saving).status,409);
+  assert.deepEqual((await call(`/admin/image-quotas/${owner.id}`,admin,body,key)).body,changed.body);
+  assert.equal((await call(`/admin/image-quotas/${owner.id}`,admin,{quotaGiB:3,reason:body.reason},key)).status,409);
+ } finally {await held.query('ROLLBACK').catch(()=>undefined);held.release()}
+ const library=await call('/student/images',owner);assert.equal(library.body.account.overQuotaGiB,1);
+ assert.equal(library.body.images.length,1);
+ assert.equal((await call('/admin/image-quotas',owner)).status,403);
+ const adminList=await call('/admin/image-quotas',admin);
+ assert.equal(adminList.status,200);assert.equal(adminList.body.accounts.find(a=>a.userId===owner.id).overQuotaGiB,1);
+ const raised=await call(`/admin/image-quotas/${owner.id}`,admin,{quotaGiB:4,reason:'恢复实验镜像额度'});
+ assert.equal(raised.status,201,JSON.stringify(raised.body));
+ assert.equal((await call('/student/images',owner,{instanceId:order.body.instanceId,name:'调额后镜像'})).status,201);
+ assert.equal((await pool.query('SELECT count(*)::int AS n FROM image_quota_changes WHERE target_user_id=$1',[owner.id])).rows[0].n,2);
+});
+
+test('删除与新保存及镜像来源购买并发时只保留有效来源',{timeout:60000},async()=>{
+ const owner=await account('student');
+ assert.equal((await call('/admin/wallet/grants',admin,{targetUserId:owner.id,amountMinor:'100000',reason:'镜像删除竞争测试'})).status,201);
+ const source=await buy(owner,'none',undefined,2);assert.equal(source.status,201);
+ const image=await call('/student/images',owner,{instanceId:source.body.instanceId,name:'并发删除来源'});assert.equal(image.status,201);
+ const quote=await call('/student/rentals/quote/s03?'+new URLSearchParams({...spec('none',2),mode:'none',templateVersionId:image.body.templateVersionId,imageId:image.body.id}),owner);
+ assert.equal(quote.status,200);
+ const purchase={serverId:'s03',mode:'none',...spec('none',2),priceVersionId:quote.body.priceVersionId,templateVersionId:image.body.templateVersionId,imageId:image.body.id};
+ const [deleted,saved,purchased]=await Promise.all([
+  call(`/student/images/${image.body.id}/delete`,owner,{confirm:true}),
+  call('/student/images',owner,{instanceId:source.body.instanceId,name:'并发保留来源'}),
+  call('/student/rentals',owner,purchase)]);
+ assert.equal(deleted.status,201,JSON.stringify(deleted.body));
+ assert.equal(saved.status,201,JSON.stringify(saved.body));
+ assert.ok([201,404,409].includes(purchased.status),JSON.stringify(purchased));
+ const library=(await call('/student/images',owner)).body;
+ assert.deepEqual(library.images.map(item=>item.id),[saved.body.id]);
+ assert.equal(library.account.usedGiB,saved.body.sizeGiB);
+ if(purchased.status===201){
+  const derived=await call('/student/rentals/'+purchased.body.id,owner);
+  assert.equal(derived.status,200);assert.equal(derived.body.sourceImageId,image.body.id);
+ }
+ assert.equal((await call('/student/rentals/quote/s03?'+new URLSearchParams({...spec('none',2),mode:'none',templateVersionId:image.body.templateVersionId,imageId:image.body.id}),owner)).status,404);
+});
+
+test('冻结仍可删除且正式门禁独立于内部开关',{timeout:60000},async()=>{
+ const owner=await account('student');
+ assert.equal((await call('/admin/wallet/grants',admin,{targetUserId:owner.id,amountMinor:'100000',reason:'冻结删除测试'})).status,201);
+ const order=await buy(owner,'none',undefined,1);assert.equal(order.status,201);
+ const image=await call('/student/images',owner,{instanceId:order.body.instanceId,name:'冻结待删除'});assert.equal(image.status,201);
+ const before=(await pool.query('SELECT charged_minor FROM image_accounts WHERE user_id=$1',[owner.id])).rows[0].charged_minor;
+ await pool.query("UPDATE image_accounts SET frozen_at=clock_timestamp()-interval '1000 seconds' WHERE user_id=$1",[owner.id]);
+ const deleted=await call(`/student/images/${image.body.id}/delete`,owner,{confirm:true});
+ assert.equal(deleted.status,201,JSON.stringify(deleted.body));assert.equal(deleted.body.chargedMinor,before);
+ assert.equal((await call('/student/images',owner)).body.account.usedGiB,0);
+ process.env.ENABLE_INTERNAL_IMAGES='false';process.env.ENABLE_INTERNAL_RENTAL='false';process.env.ENABLE_INTERNAL_DAILY_RENTAL='false';
+ try {
+  assert.equal((await call('/student/images',student,{instanceId:order.body.instanceId,name:'关闭写入'})).status,403);
+  assert.equal((await call(`/student/images/${globalThis.savedImage.id}/delete`,student,{confirm:true})).status,403);
+  process.env.ENABLE_PUBLIC_IMAGES='true';
+  const open=(await call('/student/images',student)).body.account;assert.equal(open.writesOpen,true);
+  const source=(await pool.query("SELECT id FROM rental_instances WHERE user_id=$1 AND data_state<>'cleaned' LIMIT 1",[student.id])).rows[0].id;
+  assert.equal((await call('/student/images',student,{instanceId:source,name:'正式入口镜像'})).status,201);
+  const publicImage=(await call('/student/images',student)).body.images.find(i=>i.name==='正式入口镜像');
+  const templateQuote=await call('/student/rentals/quote/s03?'+new URLSearchParams({...spec('none',publicImage.sizeGiB),mode:'none',templateVersionId:publicImage.templateVersionId}),student);
+  assert.equal(templateQuote.status,200);
+  assert.equal((await call('/student/rentals',student,{serverId:'s03',mode:'none',...spec('none',publicImage.sizeGiB),priceVersionId:templateQuote.body.priceVersionId,templateVersionId:publicImage.templateVersionId})).status,403);
+  assert.equal((await call('/student/rentals/'+order.body.id+'/runtime',owner,{runState:'stopped',runtimeVersion:'1'})).status,403);
+  assert.equal((await call('/student/rentals/'+order.body.instanceId+'/restore',owner,{mode:'none',...spec('none',1),priceVersionId:templateQuote.body.priceVersionId,templateVersionId:publicImage.templateVersionId})).status,403);
+  const imagePath='/student/rentals/quote/s03?'+new URLSearchParams({...spec('none',publicImage.sizeGiB),mode:'none',templateVersionId:publicImage.templateVersionId,imageId:publicImage.id});
+  assert.equal((await call(imagePath,student)).status,403);
+  process.env.ENABLE_PUBLIC_IMAGE_RENTAL='true';
+  const quoted=await call(imagePath,student);
+  assert.equal(quoted.status,200,JSON.stringify(quoted.body));
+  const dayPurchase={serverId:'s03',mode:'day',days:1,...spec('day',publicImage.sizeGiB),priceVersionId:quoted.body.priceVersionId,templateVersionId:publicImage.templateVersionId,imageId:publicImage.id};
+  assert.equal((await call('/student/rentals',student,dayPurchase)).status,403);
+  assert.equal((await call(`/student/images/${publicImage.id}/delete`,student,{confirm:true})).status,201);
+ } finally {process.env.ENABLE_PUBLIC_IMAGE_RENTAL='false';process.env.ENABLE_PUBLIC_IMAGES='false';process.env.ENABLE_INTERNAL_IMAGES='true';process.env.ENABLE_INTERNAL_RENTAL='true';process.env.ENABLE_INTERNAL_DAILY_RENTAL='true'}
+});

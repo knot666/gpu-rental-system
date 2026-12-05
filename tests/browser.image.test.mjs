@@ -14,7 +14,7 @@ import { createServer as createViteServer } from 'vite';
 const source=process.env.TEST_DATABASE_URL;
 if(!source)throw new Error('镜像浏览器验收需要隔离 PostgreSQL 18 TEST_DATABASE_URL');
 const prototype=resolve('_bmad-output/planning-artifacts/ux-designs/ux-gpu-rental-system-2026-11-25/mockups/console-visual-v4.html');
-const evidence=resolve('_bmad-output/implementation-artifacts/visual-evidence/story-7-3');
+const evidence=resolve('_bmad-output/implementation-artifacts/visual-evidence/story-7-4');
 const password='ImageBrowserTest-2026!';
 let maintenance,pool,app,vite,browser,origin,dbName,role,student,apiPort,webPort;
 async function freePort(){return new Promise((ok,reject)=>{const socket=createServer();socket.once('error',reject);socket.listen(0,'127.0.0.1',()=>{const {port}=socket.address();socket.close(error=>error?reject(error):ok(port))})})}
@@ -122,5 +122,41 @@ test('内部 UI 保存镜像、选择来源并完成购买',{timeout:90000},asyn
   const refill=await adminPage.evaluate(async userId=>{const me=await(await fetch('/api/v1/auth/me')).json();const response=await fetch('/api/v1/admin/wallet/grants',{method:'POST',headers:{Origin:globalThis.location.origin,'X-CSRF-Token':me.csrfToken,'Content-Type':'application/json','Idempotency-Key':globalThis.crypto.randomUUID()},body:JSON.stringify({targetUserId:userId,amountMinor:'100',reason:'镜像恢复浏览器验收'})});return response.status},student.id);
   assert.equal(refill,201);
   await page.getByText('计费中 · 正式入口未开放').waitFor({timeout:15000});
+ }finally{await page.close();await adminPage.close()}
+});
+
+test('正式入口调额、超额、确认删除、重新保存与使用',{timeout:120000},async()=>{
+ await vite.close();process.env.VITE_INTERNAL_IMAGES='false';process.env.ENABLE_INTERNAL_IMAGES='false';process.env.VITE_INTERNAL_RENTAL='false';process.env.ENABLE_INTERNAL_RENTAL='false';process.env.VITE_PUBLIC_IMAGES='true';process.env.ENABLE_PUBLIC_IMAGES='true';process.env.VITE_PUBLIC_IMAGE_RENTAL='true';process.env.ENABLE_PUBLIC_IMAGE_RENTAL='true';
+ vite=await createViteServer({configFile:false,root:resolve('apps/web'),plugins:[(await import('@vitejs/plugin-react')).default()],server:{host:'127.0.0.1',port:webPort,strictPort:true,proxy:{'/api':`http://127.0.0.1:${apiPort}`}},logLevel:'error'});await vite.listen();
+ const administrator=await seed('admin'),adminPage=await browser.newPage({viewport:{width:1280,height:800}}),page=await browser.newPage({viewport:{width:1280,height:800}});
+ try{
+  await login(adminPage,administrator);await adminPage.goto(origin+'/admin/templates');
+  const accountRow=adminPage.locator('tr').filter({hasText:student.email});await accountRow.waitFor();
+  await accountRow.getByRole('button',{name:'调整额度 ↗'}).click();await adminPage.getByLabel('新额度（GiB）').fill('0');await adminPage.getByLabel('调整原因').fill('正式入口超额验收');await adminPage.getByRole('button',{name:'确认调整'}).click();
+  await accountRow.getByText(/超额 .* GiB/).waitFor();
+  await adminPage.screenshot({path:resolve(evidence,'react-admin-overquota-light-1280x800.png'),animations:'disabled'});
+  await login(page);await page.goto(origin+'/student/images');await page.getByRole('button',{name:'个人镜像'}).click();
+  await page.getByText(/当前超额 .* GiB/).waitFor();
+  for(const theme of ['light','dark']){await page.evaluate(value=>{globalThis.document.documentElement.dataset.theme=value},theme);await page.screenshot({path:resolve(evidence,`react-student-overquota-${theme}-1280x800.png`),animations:'disabled'})}
+  const imageRow=page.locator('.v3-library-row').filter({hasText:'浏览器验收快照'});await imageRow.getByRole('button',{name:'删除'}).click();
+  await page.getByRole('heading',{name:'删除个人镜像'}).waitFor();await page.getByText(/已由此镜像创建的实例不受影响/).waitFor();
+  await page.getByRole('button',{name:'取消'}).click();await imageRow.waitFor();
+  await imageRow.getByRole('button',{name:'删除'}).click();await page.getByRole('button',{name:'确认删除'}).click();
+  await page.getByText(/浏览器验收快照 已删除/).waitFor();await imageRow.waitFor({state:'detached'});
+  const existing=(await pool.query("SELECT id FROM rental_instances WHERE user_id=$1 AND source_image_id=(SELECT id FROM private_images WHERE user_id=$1 AND name='浏览器验收快照' LIMIT 1)",[student.id])).rows[0];assert.ok(existing);
+  await page.goto(origin+'/student/instances/'+existing.id);await page.getByText(/创建来源 个人镜像 浏览器验收快照/).waitFor();
+  await adminPage.goto(origin+'/admin/templates');await adminPage.locator('tr').filter({hasText:student.email}).getByRole('button',{name:'调整额度 ↗'}).click();
+  await adminPage.getByLabel('新额度（GiB）').fill('500');await adminPage.getByLabel('调整原因').fill('正式入口恢复额度验收');await adminPage.getByRole('button',{name:'确认调整'}).click();
+  await adminPage.locator('tr').filter({hasText:student.email}).getByText('额度内').waitFor();
+  const source=(await pool.query("SELECT id FROM rental_instances WHERE user_id=$1 AND source_image_id IS NULL ORDER BY created_at DESC LIMIT 1",[student.id])).rows[0];assert.ok(source);
+  await page.goto(origin+'/student/instances/'+source.id);await page.getByRole('region',{name:'保存个人镜像'}).waitFor();
+  await page.getByLabel('镜像名称').fill('正式入口快照');await page.getByRole('button',{name:'确认保存镜像'}).click();await page.getByText(/正式入口快照 已保存/).waitFor();
+  const saved=(await pool.query("SELECT id FROM private_images WHERE user_id=$1 AND name='正式入口快照' AND deleted_at IS NULL",[student.id])).rows[0];assert.ok(saved);
+  await page.goto(origin+'/student/images');await page.getByRole('button',{name:'个人镜像'}).click();await page.locator('.v3-library-row').filter({hasText:'正式入口快照'}).getByRole('button',{name:'使用镜像 ↗'}).click();
+  await page.goto(origin+'/student/market/s03/configure');await page.getByLabel('本人镜像来源').waitFor();assert.equal(await page.getByLabel('本人镜像来源').inputValue(),saved.id);
+  await page.getByRole('button',{name:/独立无卡/}).first().click();await page.getByLabel('CPU',{exact:true}).fill('1');await page.getByLabel('内存').fill('1');await page.getByLabel('实例存储').fill('2');
+  await page.getByRole('button',{name:'核对并确认 ↗'}).click();await page.getByRole('button',{name:'确认购买'}).click();await page.waitForURL('**/student/instances');
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM rental_instances WHERE user_id=$1 AND source_image_id=$2',[student.id,saved.id])).rows[0].n,1);
+  await page.screenshot({path:resolve(evidence,'react-formal-purchased-light-1280x800.png'),animations:'disabled'});
  }finally{await page.close();await adminPage.close()}
 });

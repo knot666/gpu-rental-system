@@ -41,6 +41,8 @@ CREATE ROLE gridline_image_service LOGIN PASSWORD '<独立随机密码>';
 GRANT gridline_rental_worker TO gridline_image_service;
 ```
 
+Story 7.4 验收通过后，可用 `ENABLE_PUBLIC_IMAGES=true` 与 `VITE_PUBLIC_IMAGES=true` 开放个人镜像保存和删除。镜像来源新购还需 `ENABLE_PUBLIC_IMAGE_RENTAL=true` 与 `VITE_PUBLIC_IMAGE_RENTAL=true`；该独立开关须在相应租借模式满足 Epic 3–5、8 的正式开放门槛后启用。镜像来源日租仍须单独的内部日租门禁；后续正式开放日租时需覆盖切换、退租与退款的完整操作。仅开启镜像开关不会开放普通模板购买、实例恢复或日租状态切换。服务端始终再次核对镜像归属、计费冻结、容量、配额及余额。
+
 应用账号由管理员在交互终端创建：
 
 ```bash

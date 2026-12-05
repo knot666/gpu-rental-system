@@ -16,11 +16,11 @@ import { RentalController, RentalIncidentController } from './rental/rental.cont
 import { RentalService } from './rental/rental.service';
 import { StudentTemplateController, AdminTemplateController } from './template/template.controller';
 import { TemplateService } from './template/template.service';
-import { ImageController } from './image/image.controller';
+import { ImageController, ImageQuotaController } from './image/image.controller';
 import { ImageService } from './image/image.service';
 
 @Module({
-  controllers: [AuthController, WalletController, CatalogController, CatalogAdminController, CatalogPriceNoticeController, QuotaController, QuotaAdminController, RentalController, RentalIncidentController, StudentTemplateController, AdminTemplateController, ImageController],
+  controllers: [AuthController, WalletController, CatalogController, CatalogAdminController, CatalogPriceNoticeController, QuotaController, QuotaAdminController, RentalController, RentalIncidentController, StudentTemplateController, AdminTemplateController, ImageController, ImageQuotaController],
   providers: [DbService, AuthService, WalletService, CatalogService, CatalogAdminService, QuotaService, RentalService, TemplateService, ImageService, { provide: APP_GUARD, useClass: SessionGuard }, { provide: APP_GUARD, useClass: CsrfGuard }],
 })
 export class AppModule {}
