@@ -53,7 +53,7 @@ context:
 - [x] `apps/api/src/image/`、`rental/`：学生删除、管理员调额、正式/内部开关与服务端权限。
 - [x] `apps/web/src/templates.tsx`、`rental.tsx`、`main.tsx`：正式保存/使用、删除确认、管理员调额与超额/冻结提示；V4 浅深布局。
 - [x] `tests/image.integration.test.mjs`、`tests/browser.image.test.mjs`：每个矩阵场景都真实运行；全闭环及正式开启/关闭门禁。
-- [ ] `story-7-4-acceptance.md`、`visual-evidence/story-7-4/`：独立验收、真实结果、PPT/BMAD 产物核对和截图。
+- [x] `story-7-4-acceptance.md`、`visual-evidence/story-7-4/`：独立验收、真实结果、PPT/BMAD 产物核对和截图。
 
 **Acceptance Criteria:**
 - Given 镜像来源实例已被清理或镜像已用于新实例，when 本人删除镜像，then 已建实例和快照可继续查看/运行，镜像不再可新购。
