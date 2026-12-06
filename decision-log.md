@@ -102,6 +102,22 @@
 - 人工判断与依据：用户确认 Sprint 1 小时链只做内部闭环，Sprint 2 汇合三模式与运营保障；后又以风险分级和批次审核代替逐 Story 人工停点。
 - 结果：普通 Story 可在前置满足后连续开发，高风险 Story 要不同上下文独立评审，批次末人工审核。事后验证：[Sprint 规划](./_bmad-output/implementation-artifacts/sprint-plan.md) “迭代边界”和“人工流程决策记录”、[AGENTS.md](./AGENTS.md)；各 Story 实际状态须以 sprint-status 另核。
 
+## 可核对的人工覆盖证据（2026-12-06 复核）
+
+下表逐条对照仓库保存的早期提案/草稿、标为用户 `override` 或明确未通过的归档记录，以及定稿结果。它证明文档中有**至少 7 个不同的人工否决或实质修改记录**；归档摘要没有保存完整原始对话，不能据此编造逐字 AI 原文、精确发言时间或用户在本轮再次确认的结论。用户本轮表示记不清旧会话，故本表是**仓库证据核对**，不是新的人工签字。
+
+| 条目 | 先前输出/提案 | 人工覆盖记录 | 定稿落点 | 证据强度 |
+| --- | --- | --- | --- | --- |
+| D01 | 自动匹配、等待队列、固定时段预约 | [Brief 记忆](./_bmad-output/planning-artifacts/briefs/brief-gpu-rental-system-2026-11-25/.memlog.md) 第 8–9 条：用户改为自主选服务器 | [Brief](./_bmad-output/planning-artifacts/briefs/brief-gpu-rental-system-2026-11-25/brief.md) 的现行范围 | 明确 `override`，无逐字原始对话 |
+| D02 | 旧审批结果优先，新批准增额暂不生效 | [Brief 记忆](./_bmad-output/planning-artifacts/briefs/brief-gpu-rental-system-2026-11-25/.memlog.md) 第 16–17 条：用户纠正并确定最新增额替换 | [PRD](./_bmad-output/planning-artifacts/prds/prd-gpu-rental-system-2026-11-25/prd.md) 配额规则 | 明确 `override`，旧提案仅见摘要 |
+| D04 | 未来自然日预约及共享容量日历 | [PRD 记忆](./_bmad-output/planning-artifacts/prds/prd-gpu-rental-system-2026-11-25/.memlog.md) 第 7、69 条：用户取消预约改即时购买 | [Brief](./_bmad-output/planning-artifacts/briefs/brief-gpu-rental-system-2026-11-25/brief.md) 双模式边界 | 旧提案和 `override` 均存档 |
+| D05 | 整小时预购、到期前手动续期 | [PRD 记忆](./_bmad-output/planning-artifacts/prds/prd-gpu-rental-system-2026-11-25/.memlog.md) 第 17、42–44 条：用户改为按实际秒数自动持续 | [Brief](./_bmad-output/planning-artifacts/briefs/brief-gpu-rental-system-2026-11-25/brief.md) 小时计费 | 旧规则及明确 `override` 均存档 |
+| D08 | 浅色蓝色主操作的 UX 初稿 | [UX 记忆](./_bmad-output/planning-artifacts/ux-designs/ux-gpu-rental-system-2026-11-25/.memlog.md) 第 7、10 条：用户改为极简灰阶为主 | [UX 设计](./_bmad-output/planning-artifacts/ux-designs/ux-gpu-rental-system-2026-11-25/DESIGN.md) 后续视觉演进 | AI `assumption` 与用户 `override` 均存档；非最终逐像素签收 |
+| D09 | 首版 `console.html` 高保真原型 | [UX 记忆](./_bmad-output/planning-artifacts/ux-designs/ux-gpu-rental-system-2026-11-25/.memlog.md) 第 12 条：用户未通过，要求保留旧版并做 V2 | [旧版](./_bmad-output/planning-artifacts/ux-designs/ux-gpu-rental-system-2026-11-25/mockups/console.html)、[V2](./_bmad-output/planning-artifacts/ux-designs/ux-gpu-rental-system-2026-11-25/mockups/console-visual-v2.html) | 明确未通过及两版文件，具体口头理由未存 |
+| D10 | 日租延长和租期内变更规格 | [PRD 记忆](./_bmad-output/planning-artifacts/prds/prd-gpu-rental-system-2026-11-25/.memlog.md) 第 17–19、87 条：用户以 MD-12 取消 | [Brief](./_bmad-output/planning-artifacts/briefs/brief-gpu-rental-system-2026-11-25/brief.md) 当前范围 | 旧规则及后续人工覆盖均存档 |
+
+提交前如需教师检查“人工”真实性，应由用户查看这些条目并提供可用的原始聊天截图或导出记录；没有保存的原话保持“待核”，不得补写为引语。D03、D06、D07 仍列在上文候选，不用于本表的七条保守计数。
+
 ## 本轮开发判断，尚非人工决策
 
 Story 6.1 自测未发现数据库结束事务缺口，因此开发者未新增迁移，只补独立测试与展示。这是 AI 实施判断，见 [开发自测记录](./_bmad-output/implementation-artifacts/story-6-1-acceptance.md)；**人工接受、修改或否决均待核**，不计入上面的 16 条人工决定。
