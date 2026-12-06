@@ -131,6 +131,9 @@ test('三模式恢复共用原实例，新旧订单、存储持有者、容量�
   assert.equal(result.body.instanceId,original.instanceId);
   assert.notEqual(result.body.id,original.id);
   assert.equal(result.body.restored,true);
+  const restoreAudit=await pool.query("SELECT detail FROM rental_audit WHERE rental_id=$1 AND event='restore'",[result.body.id]);
+  assert.equal(restoreAudit.rowCount,1);
+  assert.equal(restoreAudit.rows[0].detail.instanceId,original.instanceId);
   const retry=await restore(owner,original.instanceId,body,key);
   assert.equal(retry.status,201,JSON.stringify(retry.body));
   assert.deepEqual(retry.body,result.body);

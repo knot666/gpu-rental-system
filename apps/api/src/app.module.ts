@@ -18,9 +18,11 @@ import { StudentTemplateController, AdminTemplateController } from './template/t
 import { TemplateService } from './template/template.service';
 import { ImageController, ImageQuotaController } from './image/image.controller';
 import { ImageService } from './image/image.service';
+import { MonitorAlertController, MonitorController } from './monitor/monitor.controller';
+import { MonitorService } from './monitor/monitor.service';
 
 @Module({
-  controllers: [AuthController, WalletController, CatalogController, CatalogAdminController, CatalogPriceNoticeController, QuotaController, QuotaAdminController, RentalController, RentalIncidentController, StudentTemplateController, AdminTemplateController, ImageController, ImageQuotaController],
-  providers: [DbService, AuthService, WalletService, CatalogService, CatalogAdminService, QuotaService, RentalService, TemplateService, ImageService, { provide: APP_GUARD, useClass: SessionGuard }, { provide: APP_GUARD, useClass: CsrfGuard }],
+  controllers: [AuthController, WalletController, CatalogController, CatalogAdminController, CatalogPriceNoticeController, QuotaController, QuotaAdminController, RentalController, RentalIncidentController, StudentTemplateController, AdminTemplateController, ImageController, ImageQuotaController, MonitorController, MonitorAlertController],
+  providers: [DbService, AuthService, WalletService, CatalogService, CatalogAdminService, QuotaService, RentalService, TemplateService, ImageService, MonitorService, { provide: APP_GUARD, useClass: SessionGuard }, { provide: APP_GUARD, useClass: CsrfGuard }],
 })
 export class AppModule {}

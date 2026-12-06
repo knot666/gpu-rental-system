@@ -41,6 +41,17 @@ CREATE ROLE gridline_image_service LOGIN PASSWORD '<独立随机密码>';
 GRANT gridline_rental_worker TO gridline_image_service;
 ```
 
+### 模拟监测与空闲回收 Worker（Story 8.1）
+
+迁移至 `026_monitor_idle.sql` 后，为监测进程创建独立受限登录账号，并授予 `gridline_rental_worker`；将其连接串放在 `RENTAL_WORKER_DATABASE_URL`，构建 API 后运行 `npm run worker:monitor`。它每 30 秒扫描并生成可复现的模拟样本，随后领取满足五小时完整有效空闲证据的小时订单，在锁内重核并走统一结束结算。日租和独立无卡不执行空闲回收；监测异常不改变正常计费状态。
+
+```sql
+CREATE ROLE gridline_monitor_service LOGIN PASSWORD '<独立随机密码>';
+GRANT gridline_rental_worker TO gridline_monitor_service;
+```
+
+将进程交由服务管理器自动重启。运维应监测进程存活、最近样本与当前时间差、未处理订单数，以及 `GET /api/v1/admin/monitor-alerts` 的未解决告警和尝试次数。样本超过两分钟未更新会中断空闲证据；检查连接或进程后重启，下一轮会补发新的当前样本并重新开始连续观察，不能回填缺测为零。数据库故障时进程日志仍须由部署平台采集；数据库恢复后再核对告警和采样延迟。API、监测 Worker 与迁移账号使用不同凭据。
+
 Story 7.4 验收通过后，可用 `ENABLE_PUBLIC_IMAGES=true` 与 `VITE_PUBLIC_IMAGES=true` 开放个人镜像保存和删除。镜像来源新购还需 `ENABLE_PUBLIC_IMAGE_RENTAL=true` 与 `VITE_PUBLIC_IMAGE_RENTAL=true`；该独立开关须在相应租借模式满足 Epic 3–5、8 的正式开放门槛后启用。镜像来源日租仍须单独的内部日租门禁；后续正式开放日租时需覆盖切换、退租与退款的完整操作。仅开启镜像开关不会开放普通模板购买、实例恢复或日租状态切换。服务端始终再次核对镜像归属、计费冻结、容量、配额及余额。
 
 应用账号由管理员在交互终端创建：

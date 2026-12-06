@@ -14,6 +14,7 @@
     "dev:web": "npm run dev -w @gridline/web",
     "migrate": "node --env-file-if-exists=.env scripts/migrate.mjs",
     "worker:rental": "node --env-file-if-exists=.env scripts/rental-worker.mjs",
+    "worker:monitor": "node --env-file-if-exists=.env scripts/monitor-worker.mjs",
     "worker:image": "node --env-file-if-exists=.env scripts/image-worker.mjs",
     "worker:retention": "node --env-file-if-exists=.env scripts/retention-worker.mjs",
     "rollback:auth": "node --env-file-if-exists=.env scripts/rollback.mjs",

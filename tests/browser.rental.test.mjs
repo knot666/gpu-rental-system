@@ -183,3 +183,74 @@ test('V4 同视口选配、确认、实例及结束；内部开关和键盘',asy
  assert.equal((await pool.query('SELECT count(*)::int AS n FROM rental_end_operations WHERE rental_id=$1',[purchasedAfterRetry.id])).rows[0].n,1);
  await context.close();await grantPage.close();
 });
+test('Story 8.1 模拟监测断点、表格、浅深主题与越权',async()=>{
+ const context=await browser.newContext({viewport:{width:1280,height:800},locale:'zh-CN'});
+ const page=await context.newPage(),adminPage=await browser.newPage();
+ await adminPage.goto(`${origin}/login`);await adminPage.getByLabel('电子邮箱').fill(admin.email);
+ await adminPage.getByLabel('密码').fill(password);await adminPage.getByRole('button',{name:'登录',exact:true}).click();
+ await adminPage.getByRole('heading',{name:'管理员工作区'}).waitFor();
+ const adminCsrf=await adminPage.evaluate(async()=>(await (await fetch('/api/v1/auth/me')).json()).csrfToken);
+ const grant=await adminPage.evaluate(async({id,csrf})=>fetch('/api/v1/admin/wallet/grants',{method:'POST',headers:{Origin:globalThis.location.origin,'X-CSRF-Token':csrf,'Content-Type':'application/json','Idempotency-Key':globalThis.crypto.randomUUID()},body:JSON.stringify({targetUserId:id,amountMinor:'100000',reason:'监测浏览器验收'})}).then(r=>r.status),{id:user.id,csrf:adminCsrf});
+ assert.equal(grant,201);
+ await login(page,user);
+ const purchased=await page.evaluate(async()=>{
+  const csrf=(await (await fetch('/api/v1/auth/me')).json()).csrfToken;
+  const quote=await (await fetch('/api/v1/student/rentals/quote/s01?gpu=1&cpu=1&memoryGiB=1&storageGiB=1')).json();
+  const response=await fetch('/api/v1/student/rentals',{method:'POST',headers:{Origin:globalThis.location.origin,'X-CSRF-Token':csrf,'Content-Type':'application/json','Idempotency-Key':globalThis.crypto.randomUUID()},body:JSON.stringify({mode:'hour',serverId:'s01',gpu:1,cpu:1,memoryGiB:1,storageGiB:1,priceVersionId:quote.priceVersionId,templateVersionId:quote.templateVersionId})});
+  return {status:response.status,data:await response.json()};
+ });
+ assert.equal(purchased.status,201,JSON.stringify(purchased.data));const id=purchased.data.id;
+ await pool.query("UPDATE hourly_rentals SET starts_at=starts_at-interval '5 minutes',accounted_through=accounted_through-interval '5 minutes' WHERE id=$1",[id]);
+ await pool.query(`INSERT INTO monitor_samples(rental_id,seq,sampled_at,compute_util,compute_active,memory_mib,memory_read_active,memory_write_active,util_valid,compute_valid,memory_valid,read_valid,write_valid)
+  VALUES($1,1,clock_timestamp()-interval '4 minutes',0,false,2048,false,false,true,true,true,true,true),
+        ($1,2,clock_timestamp()-interval '3 minutes',32,true,2048,true,false,true,true,true,true,true),
+        ($1,3,clock_timestamp()-interval '2 minutes',NULL,false,2048,false,false,false,true,true,true,true)`,[id]);
+ await page.goto(`${origin}/student/instances`);await page.getByRole('button',{name:'详情 ↗'}).first().click();
+ await page.getByRole('heading',{name:'计算活动'}).waitFor();await page.getByText('监测质量：监测不可用').waitFor();
+ assert.ok(await page.getByRole('table',{name:/模拟 GPU 监测样本/}).isVisible());
+ assert.ok(await page.getByRole('img',{name:/模拟 GPU 计算利用率图/}).isVisible());
+ assert.ok(await page.getByText('指标失效').isVisible());
+ const dir=resolve(root,'story-8-1');await mkdir(dir,{recursive:true});
+ await page.screenshot({path:resolve(dir,'monitor-light-1280x800.png'),fullPage:true,animations:'disabled'});
+ await page.getByRole('button',{name:'切换浅色或深色主题'}).click();
+ await page.screenshot({path:resolve(dir,'monitor-dark-1280x800.png'),fullPage:true,animations:'disabled'});
+ await pool.query(`INSERT INTO monitor_samples(rental_id,seq,sampled_at,compute_util,compute_active,memory_mib,memory_read_active,memory_write_active,util_valid,compute_valid,memory_valid,read_valid,write_valid)
+  VALUES($1,4,clock_timestamp()-interval '90 seconds',0,false,2048,false,false,true,true,true,true,true),
+        ($1,5,clock_timestamp()-interval '10 seconds',0,false,2048,false,false,true,true,true,true,true)`,[id]);
+ const refreshed=await page.evaluate(id=>fetch(`/api/v1/student/rentals/${id}/monitor`).then(r=>r.json()),id);
+ assert.ok(refreshed.evidence.idleSeconds>=60,JSON.stringify(refreshed.evidence));
+ await page.getByRole('button',{name:'刷新监测'}).click();await page.waitForTimeout(500);
+ assert.match(await page.locator('.v3-monitor-data .v3-idle').textContent(),/连续有效空闲：0 小时 1 分钟/);
+ const chart=page.getByRole('img',{name:/模拟 GPU 计算利用率图/});
+ assert.equal(await chart.locator('polyline').count(),2,'无效样本前后应是两段独立线');
+ assert.equal(await chart.locator('circle').count(),4,'断点后单个有效样本也应可见');
+ const points=await chart.locator('polyline').first().getAttribute('points');
+ assert.ok(Number(points.split(' ')[1].split(',')[0])<50,'横坐标按实际采样时间而非序号分布');
+ await page.route('**/api/v1/student/rentals/*/monitor',route=>route.abort('failed'));
+ await page.getByRole('button',{name:'刷新监测'}).click();await page.getByText(/监测读取失败/).waitFor();
+ assert.ok(await page.getByText(/连续有效空闲：0 分钟/).isVisible(),'读取失败不得沿用旧计时');
+ await page.unroute('**/api/v1/student/rentals/*/monitor');
+ await pool.query('DELETE FROM monitor_samples WHERE rental_id=$1',[id]);
+ const first=new Date(Date.now()-5*3600000-5000);
+ await pool.query('UPDATE hourly_rentals SET starts_at=$2,accounted_through=$2,paid_through=clock_timestamp()+interval \'2 minutes\' WHERE id=$1',[id,first]);
+ await pool.query(`INSERT INTO monitor_samples(rental_id,seq,sampled_at,compute_util,compute_active,memory_mib,memory_read_active,memory_write_active,util_valid,compute_valid,memory_valid,read_valid,write_valid)
+  SELECT $1,g+1,$2::timestamptz+g*interval '1 minute',0,false,2048,false,false,true,true,true,true,true FROM generate_series(0,300) g`,[id,first]);
+ const claim=(await pool.query('SELECT * FROM monitor_due_ids(10)')).rows.find(row=>row.id===id);assert.ok(claim);
+ assert.equal((await pool.query('SELECT monitor_process($1,$2) AS result',[id,claim.attempt])).rows[0].result.status,'ended');
+ await page.getByRole('button',{name:'刷新监测'}).click();
+ await page.getByRole('region',{name:'结束结果清单'}).getByText('连续有效空闲 5 小时自动回收').waitFor();
+ assert.ok(await page.getByText('账务状态').isVisible());
+ const next=await page.evaluate(async()=>{
+  const csrf=(await (await fetch('/api/v1/auth/me')).json()).csrfToken;
+  const quote=await (await fetch('/api/v1/student/rentals/quote/s01?gpu=1&cpu=1&memoryGiB=1&storageGiB=1')).json();
+  const response=await fetch('/api/v1/student/rentals',{method:'POST',headers:{Origin:globalThis.location.origin,'X-CSRF-Token':csrf,'Content-Type':'application/json','Idempotency-Key':globalThis.crypto.randomUUID()},body:JSON.stringify({mode:'hour',serverId:'s01',gpu:1,cpu:1,memoryGiB:1,storageGiB:1,priceVersionId:quote.priceVersionId,templateVersionId:quote.templateVersionId})});
+  return {status:response.status,data:await response.json()};
+ });assert.equal(next.status,201,JSON.stringify(next.data));
+ await page.goto(`${origin}/student/instances`);
+ await page.locator('.v3-instance-row').filter({hasText:next.data.instanceId.slice(0,8)}).getByRole('button',{name:'详情 ↗'}).click();
+ await page.getByText(/最近更新 尚无/).waitFor();
+ assert.equal(await page.locator('.v3-monitor-table tbody tr').count(),0,'切换订单后不得显示上一订单样本');
+ const other=await seed('student'),otherPage=await browser.newPage();await login(otherPage,other);
+ assert.equal(await otherPage.evaluate(id=>fetch(`/api/v1/student/rentals/${id}/monitor`).then(r=>r.status),id),404);
+ await context.close();await adminPage.close();await otherPage.close();
+});
