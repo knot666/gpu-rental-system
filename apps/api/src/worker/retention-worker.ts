@@ -1,3 +1,4 @@
+import { observeWorker } from '../operations/audit';
 /** One bounded retention pass. Every claim commits before the domain transaction. */
 import { Pool } from 'pg';
 
@@ -6,6 +7,7 @@ export async function runRetentionWorkerOnce(connectionString:string,limit=100,s
     query_timeout:3500,options:'-c statement_timeout=3000 -c lock_timeout=2000'});
   const results:{kind:string;id:string;status:string}[]=[];
   try {
+    return await observeWorker(pool, 'retention', async () => {
     await pool.query('SELECT retention_scan($1)',[limit]);
     const notices=await pool.query<{notice_id:string;attempt:number}>(
       'SELECT * FROM retention_claim_notices($1)',[limit]);
@@ -42,5 +44,6 @@ export async function runRetentionWorkerOnce(connectionString:string,limit=100,s
       }
     }
     return results;
+  });
   } finally {await pool.end();}
 }

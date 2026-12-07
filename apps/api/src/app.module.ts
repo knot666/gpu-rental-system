@@ -1,3 +1,4 @@
+import { ReconciliationController } from './operations/reconciliation.controller';
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { AuthController } from './auth/auth.controller';
@@ -22,7 +23,8 @@ import { MonitorAlertController, MonitorController } from './monitor/monitor.con
 import { MonitorService } from './monitor/monitor.service';
 
 @Module({
-  controllers: [AuthController, WalletController, CatalogController, CatalogAdminController, CatalogPriceNoticeController, QuotaController, QuotaAdminController, RentalController, RentalIncidentController, StudentTemplateController, AdminTemplateController, ImageController, ImageQuotaController, MonitorController, MonitorAlertController],
+  controllers: [ReconciliationController, AuthController, WalletController, CatalogController, CatalogAdminController, CatalogPriceNoticeController, QuotaController, QuotaAdminController, RentalController, RentalIncidentController, StudentTemplateController, AdminTemplateController, ImageController, ImageQuotaController, MonitorController, MonitorAlertController],
   providers: [DbService, AuthService, WalletService, CatalogService, CatalogAdminService, QuotaService, RentalService, TemplateService, ImageService, MonitorService, { provide: APP_GUARD, useClass: SessionGuard }, { provide: APP_GUARD, useClass: CsrfGuard }],
 })
 export class AppModule {}
+

@@ -91,8 +91,11 @@ export class WalletService {
     if (user.id !== ownerId) throw new AuthError(403, 'FORBIDDEN', '无权查看其他用户的钱包');
     const account = await this.db.query<{ balance_minor: string; reserved_minor: string; spent_minor: string; net_spend_minor: string }>(`SELECT a.balance_minor,a.reserved_minor,
       (SELECT coalesce(sum(t.amount_minor),0)::text FROM wallet_transactions t WHERE t.target_user_id=a.user_id AND t.kind='rental_charge') AS spent_minor,
-      (SELECT coalesce(sum(CASE WHEN t.kind='daily_refund' THEN -t.amount_minor ELSE t.amount_minor END),0)::text
-       FROM wallet_transactions t WHERE t.target_user_id=a.user_id AND t.kind IN ('rental_charge','daily_prepay','daily_refund','image_charge')) AS net_spend_minor
+      (SELECT coalesce(-sum(e.amount_minor),0)::text
+       FROM wallet_transactions t JOIN wallet_entries e ON e.transaction_id=t.id AND e.side='wallet'
+       LEFT JOIN wallet_transactions original ON original.id=t.original_transaction_id
+       WHERE t.target_user_id=a.user_id AND (t.kind IN ('rental_charge','daily_prepay','daily_refund','image_charge')
+       OR (t.kind='reversal' AND original.kind IN ('rental_charge','daily_prepay','daily_refund','image_charge')))) AS net_spend_minor
       FROM wallet_accounts a WHERE a.user_id=$1`, [ownerId]);
     const total = BigInt(account.rows[0]?.balance_minor ?? '0'), reserved = BigInt(account.rows[0]?.reserved_minor ?? '0');
     return { userId: ownerId, balanceMinor: total.toString(),reservedMinor:reserved.toString(),availableMinor:(total-reserved).toString(),spentMinor:account.rows[0]?.spent_minor??'0',netSpendMinor:account.rows[0]?.net_spend_minor??'0' };
@@ -122,17 +125,18 @@ export class WalletService {
     this.auth.assertAdmin(user);
     const after = cursorParts(cursor);
     const result = await this.db.query<{
-      id: string; kind: Kind; target_user_id: string; actor_user_id: string; amount_minor: string;
+      id: string; kind: Kind; target_user_id: string; actor_user_id: string; amount_minor: string; signed_minor: string;
       balance_before_minor: string; balance_after_minor: string; reason: string; occurred_at: Date; cursor_at: string; original_transaction_id: string | null; email: string; rental_id: string | null;
     }>(`SELECT t.id,t.kind,t.target_user_id,t.actor_user_id,t.amount_minor,a.balance_before_minor,
-       a.balance_after_minor,t.reason,t.occurred_at,t.original_transaction_id,t.rental_id,u.email,
+       a.balance_after_minor,t.reason,t.occurred_at,t.original_transaction_id,t.rental_id,u.email,e.amount_minor AS signed_minor,
        to_char(t.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
        FROM wallet_transactions t JOIN wallet_audit a ON a.transaction_id=t.id
+       JOIN wallet_entries e ON e.transaction_id=t.id AND e.side='wallet'
        JOIN auth_users u ON u.id=t.target_user_id
        WHERE $1::timestamptz IS NULL OR (t.occurred_at,t.id)<($1::timestamptz,$2::uuid)
        ORDER BY t.occurred_at DESC,t.id DESC LIMIT 51`, [after?.[0] ?? null, after?.[1] ?? null]);
     return { records: result.rows.slice(0, 50).map(row => ({ id: row.id, kind: row.kind, targetUserId: row.target_user_id,
-      targetEmail: row.email, actorUserId: row.actor_user_id, amountMinor: row.kind !== 'initial_grant' && row.kind !== 'daily_refund' ? `-${row.amount_minor}` : row.amount_minor,
+      targetEmail: row.email, actorUserId: row.actor_user_id, amountMinor: row.signed_minor,
       balanceBeforeMinor: row.balance_before_minor, balanceAfterMinor: row.balance_after_minor,
       reason: row.reason, occurredAt: row.occurred_at, originalTransactionId: row.original_transaction_id, rentalId: row.rental_id })), nextCursor: nextCursor(result.rows) };
   }
@@ -147,7 +151,21 @@ export class WalletService {
     return { recipients: result.rows };
   }
 
-  async post(user: Identity, body: unknown, key: unknown, requestId: string, kind: 'initial_grant' | 'reversal') {
+  async correct(user: Identity, body: unknown, key: unknown, requestId: string) {
+    this.auth.assertAdmin(user);
+    const input = body as { originalTransactionId?: unknown; reason?: unknown; evidence?: unknown } | null;
+    if (!input || typeof input.originalTransactionId !== 'string' || !/^[0-9a-f-]{36}$/i.test(input.originalTransactionId) ||
+      typeof input.reason !== 'string' || !input.reason.trim() || typeof input.evidence !== 'string' ||
+      !input.evidence.trim() || input.evidence.length > 250) throw invalid();
+    const original = await this.db.query<{ target_user_id: string; amount_minor: string; kind: Kind }>(
+      'SELECT target_user_id,amount_minor,kind FROM wallet_transactions WHERE id=$1', [input.originalTransactionId]);
+    if (!original.rowCount || original.rows[0].kind === 'reversal') throw invalid();
+    return this.post(user, { targetUserId: original.rows[0].target_user_id, amountMinor: original.rows[0].amount_minor,
+      originalTransactionId: input.originalTransactionId, reason: `${input.reason.trim()}；依据 ${input.evidence.trim()}` },
+    key, requestId, 'reversal', true);
+  }
+
+  async post(user: Identity, body: unknown, key: unknown, requestId: string, kind: 'initial_grant' | 'reversal', compensation = false) {
     this.auth.assertAdmin(user);
     const input = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
     const targetUserId = input.targetUserId;
@@ -163,7 +181,7 @@ export class WalletService {
     const normalizedTarget = targetUserId.toLowerCase();
     const normalizedOriginal = kind === 'reversal' ? (originalTransactionId as string).toLowerCase() : null;
     const keyHash = hash(key);
-    const requestHash = hash(JSON.stringify({ kind, actorUserId: user.id, input }));
+    const requestHash = hash(JSON.stringify({ kind, actorUserId: user.id, input, ...(compensation ? { compensation: true } : {}) }));
     if (kind === 'reversal') {
       // 已提交请求优先按原幂等响应重放；后来发生的待核不能改写旧请求的结果。
       const committed = await this.db.query<{ request_hash: Buffer; result: Posted }>(
@@ -206,14 +224,19 @@ export class WalletService {
       const wallet = await client.query<{ balance_minor: string; reserved_minor: string; last_sequence: string }>('SELECT balance_minor,reserved_minor,last_sequence FROM wallet_accounts WHERE user_id=$1 FOR UPDATE', [normalizedTarget]);
       const before = BigInt(wallet.rows[0].balance_minor);
       const amount = BigInt(amountMinor);
+      let signed = amount;
       if (kind === 'reversal') {
-        const original = await client.query<{ amount_minor: string; target_user_id: string; kind: Kind }>(
-          'SELECT amount_minor,target_user_id,kind FROM wallet_transactions WHERE id=$1', [normalizedOriginal]);
-        if (!original.rowCount || original.rows[0].kind !== 'initial_grant' || original.rows[0].target_user_id !== normalizedTarget || original.rows[0].amount_minor !== amountMinor) throw invalid();
+        const original = await client.query<{ amount_minor: string; target_user_id: string; kind: Kind; signed_minor: string }>(
+          `SELECT t.amount_minor,t.target_user_id,t.kind,e.amount_minor AS signed_minor FROM wallet_transactions t
+           JOIN wallet_entries e ON e.transaction_id=t.id AND e.side='wallet' WHERE t.id=$1`, [normalizedOriginal]);
+        if (!original.rowCount || original.rows[0].kind === 'reversal' ||
+          (!compensation && original.rows[0].kind !== 'initial_grant') || original.rows[0].target_user_id !== normalizedTarget ||
+          original.rows[0].amount_minor !== amountMinor) throw invalid();
+        signed = -BigInt(original.rows[0].signed_minor);
         const reversed = await client.query('SELECT 1 FROM wallet_transactions WHERE original_transaction_id=$1', [normalizedOriginal]);
         if (reversed.rowCount) throw new AuthError(409, 'ALREADY_REVERSED', '这笔发放已冲正');
       }
-      const after = kind === 'initial_grant' ? before + amount : before - amount;
+      const after = before + signed;
       if (after < BigInt(wallet.rows[0].reserved_minor)) throw new AuthError(422, 'INSUFFICIENT_BALANCE', '可用余额不足，无法冲正');
       if (kind === 'reversal') {
         const due = await client.query<{ allowed: boolean }>('SELECT rental_wallet_spend_allowed($1) AS allowed',[normalizedTarget]);
@@ -226,9 +249,8 @@ export class WalletService {
       await client.query('UPDATE wallet_accounts SET balance_minor=$2,updated_at=$3,last_sequence=$4 WHERE user_id=$1', [normalizedTarget, after.toString(), at, sequence]);
       await client.query(`INSERT INTO wallet_transactions(id,kind,target_user_id,actor_user_id,original_transaction_id,amount_minor,reason,occurred_at,wallet_sequence)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [id, kind, normalizedTarget, user.id, normalizedOriginal, amountMinor, reason, at, sequence]);
-      const signed = (kind === 'initial_grant' ? amount : -amount).toString();
       await client.query(`INSERT INTO wallet_entries(transaction_id,side,user_id,amount_minor) VALUES
-        ($1,'wallet',$2,$3),($1,'platform',NULL,$4)`, [id, normalizedTarget, signed, (-BigInt(signed)).toString()]);
+        ($1,'wallet',$2,$3),($1,'platform',NULL,$4)`, [id, normalizedTarget, signed.toString(), (-signed).toString()]);
       await client.query(`INSERT INTO wallet_audit(id,transaction_id,actor_user_id,target_user_id,reason,balance_before_minor,balance_after_minor,request_id,occurred_at)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [randomUUID(), id, user.id, normalizedTarget, reason, before.toString(), after.toString(), requestId, at]);
       const result: Posted = { id, kind, targetUserId: normalizedTarget, amountMinor,

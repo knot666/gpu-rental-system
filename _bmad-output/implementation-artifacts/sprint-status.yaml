@@ -88,7 +88,7 @@ development_status:
 
   epic-9: in-progress
   9-1-学生订单-余额和可追溯账单: done
-  9-2-管理员发放余额与全量对账: backlog
+  9-2-管理员发放余额与全量对账: in-progress
   9-3-限定事由的紧急结束: backlog
   9-4-可核对的运营统计: backlog
   epic-9-retrospective: optional
@@ -151,3 +151,4 @@ action_items:
     owner: "Rental and billing owner"
     status: open
     ref: "_bmad-output/implementation-artifacts/sprint-1-retrospective-2026-11-28.md"
+

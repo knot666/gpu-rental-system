@@ -1,3 +1,4 @@
+import { observeWorker } from '../operations/audit';
 /** Repeatable simulated sampler and separate idle-reclaim claim processor. */
 import { Pool } from 'pg';
 
@@ -15,6 +16,7 @@ export async function runMonitorWorkerOnce(connectionString: string, limit = 100
     query_timeout: 3500, options: '-c statement_timeout=3000 -c lock_timeout=2000' });
   const results: { id: string; status: string }[] = [];
   try {
+    return await observeWorker(pool, 'monitor', async () => {
     // Preserve PostgreSQL microseconds; node-postgres Date would truncate the first sample below starts_at.
     const targets = await pool.query<{id:string;seq:string;sampled_at:string;run_state:string}>(
       'SELECT id,seq,sampled_at::text,run_state FROM monitor_sample_targets($1)',[limit]);
@@ -53,5 +55,6 @@ export async function runMonitorWorkerOnce(connectionString: string, limit = 100
       }
     }
     return results;
+  });
   } finally { await pool.end(); }
 }

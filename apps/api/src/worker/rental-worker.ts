@@ -1,3 +1,4 @@
+import { observeWorker } from '../operations/audit';
 /** 受限账号运行的单次租借任务扫描；重复执行由订单行锁及累计账务状态去重。 */
 import { Pool } from 'pg';
 export async function runRentalWorkerOnce(connectionString: string, limit = 100, signal?: AbortSignal) {
@@ -5,6 +6,7 @@ export async function runRentalWorkerOnce(connectionString: string, limit = 100,
   const pool = new Pool({ connectionString, max: 4, connectionTimeoutMillis: 3000,
     query_timeout: 3500, options: '-c statement_timeout=3000 -c lock_timeout=2000' });
   try {
+    return await observeWorker(pool, 'rental', async () => {
     const due = await pool.query<{ id: string; attempt: string }>('SELECT * FROM rental_due_ids($1)',[limit]);
     const results: { id: string; status: string }[] = [];
     for (const row of due.rows) {
@@ -26,5 +28,6 @@ export async function runRentalWorkerOnce(connectionString: string, limit = 100,
       }
     }
     return results;
+  });
   } finally { await pool.end(); }
 }
