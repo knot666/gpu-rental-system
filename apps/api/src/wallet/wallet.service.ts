@@ -23,30 +23,93 @@ function cursorParts(value: unknown): [string, string] | null {
 }
 const nextCursor = (rows: { cursor_at: string; id: string }[]) => rows.length > 50
   ? Buffer.from(JSON.stringify([rows[49].cursor_at, rows[49].id])).toString('base64url') : null;
+const orderId = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|image-[1-9][0-9]{0,18})$/i;
+const billingInvalid = () => new AuthError(400, 'INVALID_INPUT', '订单筛选或分页参数无效');
+function billingOrderId(value: string): boolean {
+  if (!orderId.test(value)) return false;
+  if (!value.toLowerCase().startsWith('image-')) return true;
+  return BigInt(value.slice(6)) <= 9223372036854775807n;
+}
+function billingTime(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?(?:Z|[+-](\d{2}):(\d{2}))$/.exec(value);
+  if (!parts || !Number.isFinite(Date.parse(value))) return false;
+  const year = Number(parts[1]), month = Number(parts[2]), day = Number(parts[3]);
+  const leap = year % 400 === 0 || (year % 4 === 0 && year % 100 !== 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return year >= 1 && month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1] &&
+    Number(parts[4]) < 24 && Number(parts[5]) < 60 && Number(parts[6]) < 60 &&
+    (parts[7] === undefined || (Number(parts[7]) <= 14 && Number(parts[8]) < 60 && (parts[7] !== '14' || parts[8] === '00')));
+}
+function billingInstant(value: string): bigint {
+  const fraction = /\.(\d+)/.exec(value)?.[1] ?? '';
+  return BigInt(Date.parse(value)) * 1000n + BigInt(fraction.padEnd(6, '0').slice(3));
+}
 
 @Injectable()
 export class WalletService {
   constructor(private readonly db: DbService, private readonly auth: AuthService) {}
 
+  async orders(user: Identity, query: Record<string, unknown>) {
+    if (user.role !== 'student') throw new AuthError(403, 'FORBIDDEN', '仅学生可查看本人订单');
+    if (Object.keys(query).some(key => !['mode', 'status', 'from', 'to', 'cursor'].includes(key))) throw billingInvalid();
+    const { mode, status, from, to, cursor } = query;
+    if (mode !== undefined && (typeof mode !== 'string' || !['hour', 'day', 'none', 'image'].includes(mode))) throw billingInvalid();
+    if (status !== undefined && (typeof status !== 'string' || !['active', 'ended', 'billing_pending', 'settled', 'frozen'].includes(status))) throw billingInvalid();
+    for (const date of [from, to]) {
+      if (date !== undefined && !billingTime(date)) throw billingInvalid();
+    }
+    if (typeof from === 'string' && typeof to === 'string' && billingInstant(from) >= billingInstant(to)) throw billingInvalid();
+    let before: [string, string] | null = null;
+    if (cursor !== undefined) {
+      try {
+        if (typeof cursor !== 'string' || cursor.length > 350) throw billingInvalid();
+        const parsed: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString());
+        if (!Array.isArray(parsed) || parsed.length !== 2 || typeof parsed[0] !== 'string' ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(parsed[0]) ||
+          !billingTime(parsed[0]) || typeof parsed[1] !== 'string' || !billingOrderId(parsed[1])) throw billingInvalid();
+        before = [parsed[0], parsed[1].toLowerCase()];
+      } catch { throw billingInvalid(); }
+    }
+    const result = await this.db.query<{ item: { id: string; cursorAt: string } }>(
+      'SELECT billing_orders($1,$2,$3,$4,$5,$6,$7) AS item',
+      [user.id, mode ?? null, status ?? null, from ?? null, to ?? null, before?.[0] ?? null, before?.[1] ?? null]);
+    const rows = result.rows.map(row => row.item);
+    return { orders: rows.slice(0, 50), nextCursor: rows.length > 50
+      ? Buffer.from(JSON.stringify([rows[49].cursorAt, rows[49].id])).toString('base64url') : null };
+  }
+
+  async order(user: Identity, id: string) {
+    if (user.role !== 'student') throw new AuthError(403, 'FORBIDDEN', '仅学生可查看本人订单');
+    if (!billingOrderId(id)) throw new AuthError(404, 'NOT_FOUND', '账单不存在');
+    const result = await this.db.query<{ detail: unknown }>('SELECT billing_detail($1,$2) AS detail', [user.id, id.toLowerCase()]);
+    if (!result.rows[0]?.detail) throw new AuthError(404, 'NOT_FOUND', '账单不存在');
+    return result.rows[0].detail;
+  }
+
   async balance(user: Identity, ownerId: string) {
     if (user.id !== ownerId) throw new AuthError(403, 'FORBIDDEN', '无权查看其他用户的钱包');
-    const account = await this.db.query<{ balance_minor: string; reserved_minor: string; spent_minor: string }>(`SELECT a.balance_minor,a.reserved_minor,
-      (SELECT coalesce(sum(t.amount_minor),0)::text FROM wallet_transactions t WHERE t.target_user_id=a.user_id AND t.kind='rental_charge') AS spent_minor
+    const account = await this.db.query<{ balance_minor: string; reserved_minor: string; spent_minor: string; net_spend_minor: string }>(`SELECT a.balance_minor,a.reserved_minor,
+      (SELECT coalesce(sum(t.amount_minor),0)::text FROM wallet_transactions t WHERE t.target_user_id=a.user_id AND t.kind='rental_charge') AS spent_minor,
+      (SELECT coalesce(sum(CASE WHEN t.kind='daily_refund' THEN -t.amount_minor ELSE t.amount_minor END),0)::text
+       FROM wallet_transactions t WHERE t.target_user_id=a.user_id AND t.kind IN ('rental_charge','daily_prepay','daily_refund','image_charge')) AS net_spend_minor
       FROM wallet_accounts a WHERE a.user_id=$1`, [ownerId]);
     const total = BigInt(account.rows[0]?.balance_minor ?? '0'), reserved = BigInt(account.rows[0]?.reserved_minor ?? '0');
-    return { userId: ownerId, balanceMinor: total.toString(),reservedMinor:reserved.toString(),availableMinor:(total-reserved).toString(),spentMinor:account.rows[0]?.spent_minor??'0' };
+    return { userId: ownerId, balanceMinor: total.toString(),reservedMinor:reserved.toString(),availableMinor:(total-reserved).toString(),spentMinor:account.rows[0]?.spent_minor??'0',netSpendMinor:account.rows[0]?.net_spend_minor??'0' };
   }
 
   async ownRecords(user: Identity, cursor?: string) {
     const after = cursorParts(cursor);
-    const rows = await this.db.query<{ id: string; kind: Kind; amount_minor: string; reason: string; occurred_at: Date; cursor_at: string; original_transaction_id: string | null; rental_id: string | null }>(
-      `SELECT t.id,t.kind,e.amount_minor,t.reason,t.occurred_at,t.original_transaction_id,t.rental_id,
+    const rows = await this.db.query<{ id: string; kind: Kind; amount_minor: string; reason: string; occurred_at: Date; cursor_at: string; original_transaction_id: string | null; rental_id: string | null; image_billing_period_id: string | null; related_prepay_id: string | null }>(
+      `SELECT t.id,t.kind,e.amount_minor,t.reason,t.occurred_at,t.original_transaction_id,t.rental_id,t.image_billing_period_id,
+         (SELECT o.id FROM wallet_transactions o WHERE t.kind='daily_refund' AND o.kind='daily_prepay' AND o.rental_id=t.rental_id AND o.target_user_id=t.target_user_id) AS related_prepay_id,
          to_char(t.occurred_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
        FROM wallet_entries e JOIN wallet_transactions t ON t.id=e.transaction_id
        WHERE e.side='wallet' AND e.user_id=$1 AND ($2::timestamptz IS NULL OR (t.occurred_at,t.id)<($2::timestamptz,$3::uuid))
        ORDER BY t.occurred_at DESC,t.id DESC LIMIT 51`, [user.id, after?.[0] ?? null, after?.[1] ?? null]);
     return { records: rows.rows.slice(0, 50).map(row => ({ id: row.id, kind: row.kind, amountMinor: row.amount_minor,
-      reason: row.reason, occurredAt: row.occurred_at, originalTransactionId: row.original_transaction_id, rentalId: row.rental_id })), nextCursor: nextCursor(rows.rows) };
+      reason: row.reason, occurredAt: row.occurred_at, originalTransactionId: row.original_transaction_id,
+      relatedPrepayId: row.related_prepay_id, rentalId: row.rental_id, imageBillingPeriodId: row.image_billing_period_id })), nextCursor: nextCursor(rows.rows) };
   }
 
   async reservationEvents(user: Identity) {

@@ -1,18 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, EmptyState, LoadingState } from './components';
+import { BillingOrders, localTime, money } from './billing';
 
 type RecordRow = { id: string; kind: 'initial_grant' | 'reversal' | 'rental_charge' | 'daily_prepay' | 'daily_refund' | 'image_charge'; targetUserId?: string; targetEmail?: string;
-  actorUserId?: string; amountMinor: string; reason: string; occurredAt: string; originalTransactionId: string | null; rentalId?: string | null };
+  actorUserId?: string; amountMinor: string; reason: string; occurredAt: string; originalTransactionId: string | null; rentalId?: string | null; imageBillingPeriodId?: string | null; relatedPrepayId?: string | null };
 const ledgerLabels: Record<RecordRow['kind'], string> = {
   initial_grant:'模拟余额发放', reversal:'模拟余额冲正', rental_charge:'租借按秒费用', daily_prepay:'按天 GPU 全额预扣', daily_refund:'按天 GPU 主动退租退款', image_charge:'个人镜像存储秒费',
 };
 type ReservationEvent = { id:string; rentalId:string; deltaMinor:string; occurredAt:string; reason:string };
 type Recipient = { id: string; email: string };
-const money = (minor: string) => {
-  const abs = BigInt(minor.replace('-', ''));
-  return `${minor.startsWith('-') ? '-' : ''}${(abs / 100n).toString()}.${(abs % 100n).toString().padStart(2, '0')}`;
-};
-const localTime = (iso: string) => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium' }).format(new Date(iso));
 async function load<T>(path: string): Promise<T> {
   const response = await fetch(`/api/v1${path}`, { credentials: 'same-origin', cache: 'no-store' });
   if (response.status === 401) window.dispatchEvent(new Event('gridline:session-expired'));
@@ -22,7 +18,9 @@ async function load<T>(path: string): Promise<T> {
 export function WalletPage({ admin, csrfToken, balanceMinor, balanceError, refresh }: {
   admin: boolean; csrfToken: string; balanceMinor: string | null; balanceError: boolean; refresh: () => void;
 }) {
-  const [walletStats,setWalletStats]=useState<{reservedMinor:string;availableMinor:string;spentMinor:string}|null>(null);
+  const [billingTab, setBillingTab] = useState<'orders' | 'ledger'>('ledger');
+  const [selectedOrder, setSelectedOrder] = useState<string | null>(null);
+  const [walletStats,setWalletStats]=useState<{reservedMinor:string;availableMinor:string;spentMinor:string;netSpendMinor:string}|null>(null);
   const [records, setRecords] = useState<RecordRow[] | null>(null);
   const [reservationEvents,setReservationEvents]=useState<ReservationEvent[]>([]);
   const [nextPage, setNextPage] = useState<string | null>(null);
@@ -53,7 +51,7 @@ export function WalletPage({ admin, csrfToken, balanceMinor, balanceError, refre
     } catch { setRecords(old => old ?? []); setError('流水读取失败，请重试。'); }
     finally { setRecordsLoading(false); }
   }
-  useEffect(() => { void reload(); if(!admin){void load<{reservedMinor:string;availableMinor:string;spentMinor:string}>('/wallet/me').then(setWalletStats).catch(()=>setWalletStats(null));void load<{events:ReservationEvent[]}>('/wallet/me/reservation-events').then(data=>setReservationEvents(data.events)).catch(()=>setReservationEvents([]));} }, [admin,balanceMinor]);
+  useEffect(() => { void reload(); if(!admin){void load<{reservedMinor:string;availableMinor:string;spentMinor:string;netSpendMinor:string}>('/wallet/me').then(setWalletStats).catch(()=>setWalletStats(null));void load<{events:ReservationEvent[]}>('/wallet/me/reservation-events').then(data=>setReservationEvents(data.events)).catch(()=>setReservationEvents([]));} }, [admin,balanceMinor]);
   useEffect(() => {
     if (!admin) return;
     let active = true;
@@ -103,15 +101,17 @@ export function WalletPage({ admin, csrfToken, balanceMinor, balanceError, refre
   }
   if (!admin) return <div className="v3-page">
     <div className="v3-head"><div><div className="v3-eyebrow">FINANCE / 模拟结算</div><h1 tabIndex={-1}>余额与费用。</h1><p>订单、预扣、预留、实扣与退款分开记录，所有金额均为平台模拟币。</p></div></div>
-    <div className="v3-bill-stats"><div><div className="v3-eyebrow">AVAILABLE BALANCE</div><strong>{walletStats ? money(walletStats.availableMinor) : balanceMinor === null ? '—' : money(balanceMinor)} 币</strong><span>当前模拟余额</span></div><div><div className="v3-eyebrow">RUNNING RESERVE</div><strong>{walletStats ? money(walletStats.reservedMinor) : '—'} 币</strong><span>运行预留 · 不计已消费</span></div><div><div className="v3-eyebrow">RECORDED SPEND</div><strong>{walletStats ? money(walletStats.spentMinor) : '—'} 币</strong><span>小时租借已记费用</span></div></div>
+    <div className="v3-bill-stats"><div><div className="v3-eyebrow">AVAILABLE BALANCE</div><strong>{walletStats ? money(walletStats.availableMinor) : balanceMinor === null ? '—' : money(balanceMinor)} 币</strong><span>当前模拟余额</span></div><div><div className="v3-eyebrow">RUNNING RESERVE</div><strong>{walletStats ? money(walletStats.reservedMinor) : '—'} 币</strong><span>运行预留 · 不计已消费</span></div><div><div className="v3-eyebrow">RECORDED SPEND</div><strong>{walletStats ? money(walletStats.netSpendMinor) : '—'} 币</strong><span>累计净支出 · 含日租预扣</span></div></div>
     {balanceError && <p className="notice bad" role="alert">余额读取失败，当前金额不可用。<Button onClick={refresh}>重试余额</Button></p>}
-    <div className="v3-tabline"><button type="button" disabled>订单 · 尚未开放</button><button type="button" className="active" aria-current="page">资金流水 · {records?.length ?? 0}</button></div>
+    <div className="v3-tabline"><button type="button" className={billingTab === 'orders' ? 'active' : ''} aria-pressed={billingTab === 'orders'} onClick={() => setBillingTab('orders')}>订单</button><button type="button" className={billingTab === 'ledger' ? 'active' : ''} aria-pressed={billingTab === 'ledger'} onClick={() => setBillingTab('ledger')}>资金流水 · {records?.length ?? 0}</button></div>
+    {billingTab === 'orders' ? <BillingOrders selectedId={selectedOrder} onSelect={setSelectedOrder}/> : <>
     {error && <p className="notice bad" role="alert">{error} <Button onClick={() => void reload()}>重试流水</Button></p>}
     <section aria-label="我的模拟币流水"><div className="v3-ledger-row head"><span>时间</span><span>类型</span><span>关联对象</span><span>金额</span><span>结果</span></div>
-      {records?.map(row => <div className="v3-ledger-row" key={row.id}><div>{localTime(row.occurredAt)}<small>Asia/Shanghai</small></div><div><b>{ledgerLabels[row.kind]}</b></div><div>{row.rentalId ? `租借 ${row.rentalId.slice(0,8)}` : row.id.slice(0, 8)}<small>{row.reason}</small></div><div><b>{BigInt(row.amountMinor) > 0n ? '+' : ''}{money(row.amountMinor)} 币</b></div><div>已记账</div></div>)}
+      {records?.map(row => <div className="v3-ledger-row" key={row.id}><div>{localTime(row.occurredAt)}<small>Asia/Shanghai</small></div><div><b>{ledgerLabels[row.kind]}</b></div><div>{row.rentalId ? `租借 ${row.rentalId.slice(0,8)}` : row.id.slice(0, 8)}<small>{row.reason}</small><details><summary>流水关联</summary><small style={{ overflowWrap: 'anywhere' }}>{row.id}</small>{row.originalTransactionId && <small>原交易 {row.originalTransactionId}</small>}{row.relatedPrepayId && <small>同订单原预扣 {row.relatedPrepayId}</small>}{(row.rentalId || row.imageBillingPeriodId) && <button type="button" className="v3-linkbtn" onClick={() => { setSelectedOrder(row.rentalId ?? `image-${row.imageBillingPeriodId}`); setBillingTab('orders'); }}>查看费用依据</button>}</details></div><div><b>{BigInt(row.amountMinor) > 0n ? '+' : ''}{money(row.amountMinor)} 币</b></div><div>已记账</div></div>)}
       {recordsLoading && records === null ? <LoadingState label="正在读取流水…" spinner={false}/> : records?.length === 0 && !error ? <EmptyState description="暂无模拟币流水"/> : null}</section>
     <section aria-label="租借预留流水"><h2>租借预留变动</h2><div className="v3-ledger-row head"><span>时间</span><span>类型</span><span>关联订单</span><span>冻结变动</span><span>结果</span></div>{reservationEvents.map(event=><div className="v3-ledger-row" key={event.id}><div>{localTime(event.occurredAt)}</div><div>{event.reason}</div><div>租借 {event.rentalId.slice(0,8)}</div><div>{BigInt(event.deltaMinor)>0n?'+':''}{money(event.deltaMinor)} 币</div><div>已记录</div></div>)}</section>
     {nextPage && <Button onClick={() => void reload(nextPage)} disabled={recordsLoading}>加载更多流水</Button>}
+    </>}
     <div className="v3-notice-inline"><b>费用规则</b><span>{import.meta.env.VITE_INTERNAL_RENTAL === 'true' ? (import.meta.env.VITE_INTERNAL_DAILY_RENTAL === 'true' ? '小时 GPU 与独立无卡按实际秒数结算并滚动冻结；内部日租购买时预扣全部日块。' : '小时 GPU 与独立无卡在内部环境按实际秒数与价格段结算；运行中滚动冻结资金。日租尚未开放。') : '租借与计费功能尚未开放；'}冲正以新流水记录，历史记录不可改写。</span></div>
   </div>;
   return <>
