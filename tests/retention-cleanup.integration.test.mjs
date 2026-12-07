@@ -188,7 +188,10 @@ test('expiry cleanup reclaims leases, records failures, and cannot clean early o
  const early=await fixture('day','1 day');await pool.query('SELECT retention_scan(100)');
  assert.equal((await pool.query('SELECT count(*)::int AS n FROM retention_cleanup_claims WHERE instance_id=$1',[early.instanceId])).rows[0].n,0);
  const restored=await fixture('hour','-1 hour');await pool.query('SELECT retention_scan(100)');
- await pool.query("UPDATE rental_instances SET data_state='active_data',retained_until=NULL,run_state='gpu_running' WHERE id=$1",[restored.instanceId]);
+ // Move the fixture deadline forward, then restore through the domain operation
+ // so the stale cleanup claim competes with a complete, valid active rental.
+ await pool.query("UPDATE rental_instances SET retained_until=clock_timestamp()+interval '1 day' WHERE id=$1",[restored.instanceId]);
+ await restoreNoCard(restored,'stale-cleanup-claim');
  assert.equal((await pool.query('SELECT * FROM retention_claim_cleanup(100)')).rows.some(r=>r.instance_id===restored.instanceId),false);
 });
 

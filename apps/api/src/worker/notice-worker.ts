@@ -1,3 +1,4 @@
+import { observeWorker } from '../operations/audit';
 import { Pool } from 'pg';
 
 export async function runNoticeWorkerOnce(connectionString: string, limit = 100, signal?: AbortSignal) {
@@ -6,6 +7,7 @@ export async function runNoticeWorkerOnce(connectionString: string, limit = 100,
     query_timeout: 3500, options: '-c statement_timeout=3000 -c lock_timeout=2000' });
   const results: { id: string; status: string }[] = [];
   try {
+    return await observeWorker(pool, 'notice', async () => {
     const claimed = await pool.query<{ event_id: string; attempt: number }>('SELECT * FROM notice_claim($1)', [limit]);
     for (const row of claimed.rows) {
       if (signal?.aborted) break;
@@ -21,5 +23,6 @@ export async function runNoticeWorkerOnce(connectionString: string, limit = 100,
       }
     }
     return results;
+  });
   } finally { await pool.end(); }
 }

@@ -214,9 +214,11 @@ test('短额余额结束在保障边界最终舍入一次，钱包非负',async(
 test('账务不可核时保全占用，恢复后按首次受理时刻结束',async()=>{
   const student=await createAccount('student',100000);
   const id=await buy(student);
-  await pool.query('ALTER TABLE wallet_accounts DISABLE TRIGGER rental_reservation_account');
+  await pool.query('ALTER TABLE wallet_accounts DISABLE TRIGGER zz_reconciliation_complete');
+ await pool.query('ALTER TABLE wallet_accounts DISABLE TRIGGER rental_reservation_account');
   await pool.query('UPDATE wallet_accounts SET reserved_minor=reserved_minor+1 WHERE user_id=$1',[student.id]);
   await pool.query('ALTER TABLE wallet_accounts ENABLE TRIGGER rental_reservation_account');
+ await pool.query('ALTER TABLE wallet_accounts ENABLE TRIGGER zz_reconciliation_complete');
   const key=randomUUID();
   const accepted=await call(`${path}/${id}/end`,student,{reason:'shutdown'},key);
   assert.equal(accepted.status,201);assert.equal(accepted.body.status,'billing_pending');

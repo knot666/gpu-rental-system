@@ -205,9 +205,11 @@ test('日租关机与无卡切换不启动保留，权益及四维占用继续',
 test('账务待核保全资源，恢复后按受理时刻设截止',async()=>{
  const owner=await createAccount('student',1000000),id=await purchase(owner,'none');
  const before=await snapshot(id);
+ await pool.query('ALTER TABLE wallet_accounts DISABLE TRIGGER zz_reconciliation_complete');
  await pool.query('ALTER TABLE wallet_accounts DISABLE TRIGGER rental_reservation_account');
  await pool.query('UPDATE wallet_accounts SET reserved_minor=reserved_minor+1 WHERE user_id=$1',[owner.id]);
  await pool.query('ALTER TABLE wallet_accounts ENABLE TRIGGER rental_reservation_account');
+ await pool.query('ALTER TABLE wallet_accounts ENABLE TRIGGER zz_reconciliation_complete');
  const key=randomUUID(),pending=await call(path+'/'+id+'/end',owner,{reason:'shutdown'},key);
  assert.equal(pending.status,201);assert.equal(pending.body.status,'billing_pending');
  const held=await snapshot(id);

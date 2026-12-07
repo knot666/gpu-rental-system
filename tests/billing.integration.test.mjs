@@ -163,7 +163,19 @@ test('三种订单精确费用、历史价格段、日块退款原交易可追�
 
 test('镜像历史费率、秒数、结转和冻结豁免可复算，流水链接正确', async () => {
   const owner = await createAccount('student', 3);
-  await pool.query("INSERT INTO image_accounts(user_id,used_gib,billed_through) VALUES($1,2,'2026-01-01T00:00:00Z')", [owner.id]);
+  // 镜像计费夹具同时保留真实占用依据，满足新增的用量/镜像聚合约束。
+  const fixture = await pool.connect();
+  try {
+    await fixture.query('BEGIN');
+    const instance = randomUUID();
+    await fixture.query(`INSERT INTO rental_instances(id,user_id,server_id,template_version_id,run_state,data_state,created_at)
+      VALUES($1,$2,'s03',1,'stopped','cleaned','2026-01-01T00:00:00Z')`, [instance, owner.id]);
+    await fixture.query("INSERT INTO image_accounts(user_id,used_gib,billed_through) VALUES($1,2,'2026-01-01T00:00:00Z')", [owner.id]);
+    await fixture.query(`INSERT INTO private_images(user_id,name,size_gib,template_version_id,source_instance_id,
+      source_server_id,source_created_at,snapshot,created_at)
+      VALUES($1,'账单镜像夹具',2,1,$2,'s03','2026-01-01T00:00:00Z','{}','2026-01-01T00:00:00Z')`, [owner.id, instance]);
+    await fixture.query('COMMIT');
+  } finally { await fixture.query('ROLLBACK'); fixture.release(); }
   for (const seconds of [500, 1500, 2500, 5000]) {
     await pool.query("SELECT image_bill_locked($1,'2026-01-01T00:00:00Z'::timestamptz+make_interval(secs=>$2))", [owner.id, seconds]);
   }

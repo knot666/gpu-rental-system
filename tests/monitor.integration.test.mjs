@@ -241,3 +241,4 @@ test('日租和独立无卡只展示适用监测，不被空闲命令回收',asy
   }
  } finally { if(previous===undefined)delete process.env.ENABLE_INTERNAL_DAILY_RENTAL;else process.env.ENABLE_INTERNAL_DAILY_RENTAL=previous; }
 });
+

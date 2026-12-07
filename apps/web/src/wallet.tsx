@@ -1,3 +1,4 @@
+import { ReconciliationPanel } from './reconciliation';
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, EmptyState, LoadingState } from './components';
 import { BillingOrders, localTime, money } from './billing';
@@ -117,6 +118,7 @@ export function WalletPage({ admin, csrfToken, balanceMinor, balanceError, refre
   return <>
     <div className="page-head"><div><div className="eyebrow">ADMIN WORKSPACE / 虚拟资源平台</div><h1 tabIndex={-1}>余额与对账</h1><p>模拟余额发放、订单、预留、扣费与退款按不可静默改写的流水核对。</p></div>
       <div className="head-actions"><Button ref={trigger} onClick={() => { setError(''); setDialog(true); }}>发放模拟余额</Button></div></div>
+    <ReconciliationPanel csrfToken={csrfToken} refresh={refresh}/>
     {notice && <p className="notice good" role="status">{notice}</p>}{error && <p className="notice bad" role="alert">{error} <Button onClick={() => void reload()}>重试流水</Button></p>}
     <section className="panel" aria-label="余额发放与冲正记录"><div className="table-wrap"><table className="table wallet-table"><colgroup><col style={{ width: '24%' }}/><col style={{ width: '21%' }}/><col style={{ width: '18%' }}/><col style={{ width: '20%' }}/><col style={{ width: '17%' }}/></colgroup><thead><tr><th>时间</th><th>流水类型</th><th>对象</th><th>金额</th><th>状态</th></tr></thead><tbody>{records?.map(row => <tr key={row.id}><td>{localTime(row.occurredAt).replace(/^\d{4}\//, '').replace('/', '-')}<br/><span className="tiny">Asia/Shanghai</span></td><td>{ledgerLabels[row.kind]}</td><td><span className="wallet-object" title={row.targetEmail}>{row.targetEmail}</span><details className="wallet-actor"><summary>操作者与原因</summary><code>{row.actorUserId}</code><p>{row.reason}</p><Button onClick={() => void navigator.clipboard.writeText(row.actorUserId || '')}>复制操作者 ID</Button></details></td><td className="money">{BigInt(row.amountMinor) > 0n ? '+' : ''}{money(row.amountMinor)} 币</td><td><span className="badge good">已记账</span></td></tr>)}</tbody></table></div>
       {recordsLoading && records === null ? <LoadingState label="正在读取流水…" spinner={false}/> : records?.length === 0 && !error ? <EmptyState description="暂无模拟币流水"/> : null}</section>

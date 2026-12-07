@@ -41,6 +41,24 @@ async function buy(account,mode='hour',image,storageGiB=image?.sizeGiB??1){
  const body={serverId:'s03',mode,...spec(mode,storageGiB),priceVersionId:quote.body.priceVersionId,templateVersionId,...(image?{imageId:image.id}:{})};
  return call('/student/rentals',account,body);
 }
+async function seedBillingImage(userId, billedThrough = new Date()) {
+ const fixture = await pool.connect();
+ try {
+  await fixture.query('BEGIN');
+  const sourceImage = globalThis.savedImage;
+  await fixture.query(`INSERT INTO image_accounts(user_id,quota_gib,used_gib,billed_through)
+   VALUES($1,$2,$2,$3)`, [userId, sourceImage.sizeGiB, billedThrough]);
+  const result = await fixture.query(`INSERT INTO private_images(user_id,name,size_gib,template_version_id,
+   source_instance_id,source_server_id,source_created_at,snapshot)
+   SELECT $1,'合成计费镜像',size_gib,template_version_id,source_instance_id,source_server_id,source_created_at,snapshot
+   FROM private_images WHERE id=$2 RETURNING id`, [userId, sourceImage.id]);
+  await fixture.query('COMMIT');
+  return result.rows[0];
+ } finally {
+  await fixture.query('ROLLBACK');
+  fixture.release();
+ }
+}
 before(async()=>{
  const url=new URL(source);url.pathname='/postgres';maintenance=new pg.Client({connectionString:url.href});await maintenance.connect();
  await maintenance.query('CREATE DATABASE '+dbName);url.pathname='/'+dbName;pool=new pg.Pool({connectionString:url.href});
@@ -93,12 +111,7 @@ test('镜像来源三模式购买、原机恢复及关闭门禁',{timeout:60000}
  const image=globalThis.savedImage;assert.ok(image);
  const outsider=await call('/student/rentals/quote/s03?'+new URLSearchParams({...spec('hour',image.sizeGiB),templateVersionId:image.templateVersionId,imageId:image.id}),other);
  assert.equal(outsider.status,404);
- const borrowed=(await pool.query(`INSERT INTO image_accounts(user_id,quota_gib,used_gib) VALUES($1,2,2)
-   RETURNING user_id`,[other.id])).rows[0];assert.equal(borrowed.user_id,other.id);
- const noFundsImage=(await pool.query(`INSERT INTO private_images(user_id,name,size_gib,template_version_id,source_instance_id,
-   source_server_id,source_created_at,snapshot)
-   SELECT $1,'低余额镜像',size_gib,template_version_id,source_instance_id,source_server_id,source_created_at,snapshot
-   FROM private_images WHERE id=$2 RETURNING id`,[other.id,image.id])).rows[0];
+ const noFundsImage=await seedBillingImage(other.id);
  const noFundsQuote=await call('/student/rentals/quote/s03?'+new URLSearchParams({...spec('hour',image.sizeGiB),templateVersionId:image.templateVersionId,imageId:noFundsImage.id}),other);
  assert.equal(noFundsQuote.status,409);assert.match(noFundsQuote.body.message,/余额不足|冻结/);
  const beforeNoFundsCapacity=(await pool.query("SELECT gpu_occupied,cpu_occupied,memory_gib_occupied,storage_gib_occupied FROM server_capacity WHERE id='s03'")).rows[0];
@@ -245,14 +258,30 @@ test('多镜像总量计费且不动租借预留',{timeout:60000},async()=>{
  assert.ok(BigInt(after.balance_minor)>=BigInt(after.reserved_minor));
  const trace=(await pool.query("SELECT p.id,p.used_gib,p.charged_minor,t.amount_minor FROM image_billing_periods p JOIN wallet_transactions t ON t.image_billing_period_id=p.id WHERE p.user_id=$1 AND t.kind='image_charge' ORDER BY p.id DESC LIMIT 1",[student.id])).rows[0];
  assert.equal(trace.used_gib,6);assert.equal(trace.charged_minor,'3');assert.equal(trace.amount_minor,'3');
- const unlinked=(await pool.query(`INSERT INTO image_billing_periods(user_id,starts_at,ends_at,used_gib,rate_minor_per_gib_hour,
-  carry_before,carry_after,charged_minor) VALUES($1,clock_timestamp(),clock_timestamp()+interval '1 second',6,1.8,0,0,3) RETURNING id`,[student.id])).rows[0];
- const invalidLink=(kind,owner,amount,period)=>pool.query(`INSERT INTO wallet_transactions(id,kind,target_user_id,actor_user_id,amount_minor,reason,occurred_at,wallet_sequence,image_billing_period_id)
-   VALUES($1,$2,$3,$3,$4,'镜像账本约束测试',clock_timestamp(),999999,$5)`,[randomUUID(),kind,owner,amount,period]);
- await assert.rejects(invalidLink('image_charge',student.id,'3',null),error=>error.code==='23514');
- await assert.rejects(invalidLink('initial_grant',student.id,'3',unlinked.id),error=>error.code==='23514');
- await assert.rejects(invalidLink('image_charge',other.id,'3',unlinked.id),error=>error.code==='23503');
- await assert.rejects(invalidLink('image_charge',student.id,'4',unlinked.id),error=>error.code==='23503');
+ // Keep the intentionally unlinked period in a rollback-only fixture transaction.
+ const fixture = await pool.connect();
+ try {
+  await fixture.query('BEGIN');
+  const unlinked = (await fixture.query(`INSERT INTO image_billing_periods(user_id,starts_at,ends_at,used_gib,rate_minor_per_gib_hour,
+   carry_before,carry_after,charged_minor) VALUES($1,clock_timestamp(),clock_timestamp()+interval '1 second',6,1.8,0,0,3) RETURNING id`,[student.id])).rows[0];
+  const invalidLink = async (kind,owner,amount,period) => {
+   await fixture.query('SAVEPOINT invalid_link');
+   try {
+    await fixture.query(`INSERT INTO wallet_transactions(id,kind,target_user_id,actor_user_id,amount_minor,reason,occurred_at,wallet_sequence,image_billing_period_id)
+     VALUES($1,$2,$3,$3,$4,'镜像账本约束测试',clock_timestamp(),999999,$5)`,[randomUUID(),kind,owner,amount,period]);
+   } finally {
+    await fixture.query('ROLLBACK TO SAVEPOINT invalid_link');
+    await fixture.query('RELEASE SAVEPOINT invalid_link');
+   }
+  };
+  await assert.rejects(invalidLink('image_charge',student.id,'3',null),error=>error.code==='23514');
+  await assert.rejects(invalidLink('initial_grant',student.id,'3',unlinked.id),error=>error.code==='23514');
+  await assert.rejects(invalidLink('image_charge',other.id,'3',unlinked.id),error=>error.code==='23503');
+  await assert.rejects(invalidLink('image_charge',student.id,'4',unlinked.id),error=>error.code==='23503');
+ } finally {
+  await fixture.query('ROLLBACK');
+  fixture.release();
+ }
 });
 
 test('保存等待钱包时不持镜像锁，计费可并发完成',{timeout:60000},async()=>{
@@ -285,7 +314,7 @@ test('冲正与非镜像购买先结清已累计镜像费',{timeout:60000},async
  const owner=await account('student');
  const grant=await call('/admin/wallet/grants',admin,{targetUserId:owner.id,amountMinor:'1000',reason:'镜像费冲正测试'});
  assert.equal(grant.status,201,JSON.stringify(grant.body));
- await pool.query("INSERT INTO image_accounts(user_id,used_gib,billed_through) VALUES($1,2,clock_timestamp()-interval '2000 seconds')",[owner.id]);
+ await seedBillingImage(owner.id,new Date(Date.now()-2000*1000));
  const reversal=await call('/admin/wallet/reversals',admin,{targetUserId:owner.id,amountMinor:'1000',reason:'冲正测试',originalTransactionId:grant.body.id});
  assert.equal(reversal.status,422,JSON.stringify(reversal.body));
  const settled=(await pool.query('SELECT charged_minor FROM image_accounts WHERE user_id=$1',[owner.id])).rows[0];
@@ -306,7 +335,7 @@ test('失败账户退避且满额领取不会饿死后续用户',{timeout:60000}
   const id=randomUUID();owners.push(id);
   await pool.query('INSERT INTO auth_users(id,email,password_hash) VALUES($1,$2,$3)',[id,`claim-${id}@example.test`,'test-only']);
   await pool.query('INSERT INTO wallet_accounts(user_id) VALUES($1)',[id]);
-  await pool.query("INSERT INTO image_accounts(user_id,used_gib,billed_through) VALUES($1,1,clock_timestamp()-interval '1 day')",[id]);
+  await seedBillingImage(id,new Date(Date.now()-86400*1000));
  }
  const first=(await pool.query('SELECT * FROM image_due_users(100)')).rows;
  assert.equal(first.length,100);

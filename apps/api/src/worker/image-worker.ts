@@ -1,3 +1,4 @@
+import { observeWorker } from '../operations/audit';
 /** Aggregate image billing scan. Database account locks make retries idempotent. */
 import { Pool } from 'pg';
 
@@ -5,6 +6,7 @@ export async function runImageWorkerOnce(connectionString: string, limit = 100, 
   const pool = new Pool({ connectionString, max: 2, connectionTimeoutMillis: 3000,
     query_timeout: 3500, options: '-c statement_timeout=3000 -c lock_timeout=2000' });
   try {
+    return await observeWorker(pool, 'image', async () => {
     const due = await pool.query<{ user_id: string; frozen: boolean; claim_token: string }>('SELECT * FROM image_due_users($1)',[limit]);
     const results: { userId: string; status: string }[] = [];
     for (const row of due.rows) {
@@ -24,5 +26,6 @@ export async function runImageWorkerOnce(connectionString: string, limit = 100, 
       }
     }
     return results;
+  });
   } finally { await pool.end(); }
 }
