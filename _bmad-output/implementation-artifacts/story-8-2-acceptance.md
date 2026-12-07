@@ -1,6 +1,50 @@
-# Story 8.2 权益、费用与异常通知验收草稿
+# Story 8.2 权益、费用与异常通知独立验收
 
-当前状态为开发验证完成，等待独立验收。Sprint 中为 `review`。本记录尚未给出用户审核通过结论。
+2026-12-07，独立上下文验收 Agent `/root/scope_9_2` 对合并提交 `a152620` 完成验收。Story 8.2 实现提交为 `5c91a69`。
+
+## 独立验收结论
+
+**PASS**
+
+用户人工审核通过（用户授权验收 Agent 代为执行，非用户逐项亲测）。
+
+本轮独立构建通过，49 个集成及浏览器测试全部通过，0 个失败、0 个跳过。已实际查看学生及管理员浅深色 React/V4 对照的全部八张截图。Story 状态由根 Agent 根据合并结果更新。
+
+### 独立执行命令
+
+在 `E:\SE\.gridline-local\story-8-2-dev` 执行下列命令，使用 PostgreSQL 18 端口 55435 的随机独立 `_test` 数据库。
+
+```powershell
+npm.cmd run build
+node --env-file=E:/SE/.gridline-local/story-4-1-test/runtime.env --test --test-concurrency=1 tests/notice.integration.test.mjs tests/browser.notice.test.mjs tests/browser.retention-cleanup.test.mjs tests/monitor.integration.test.mjs tests/billing.integration.test.mjs
+node --env-file=E:/SE/.gridline-local/story-4-1-test/runtime.env --test --test-concurrency=1 tests/daily-rental.integration.test.mjs tests/cardless-end.integration.test.mjs
+```
+
+| 独立验证范围 | 结果 |
+| --- | --- |
+| 通知专项集成 | 8/8 |
+| 通知 Chrome | 5/5 |
+| 既有保留清理 Chrome | 5/5 |
+| 独立监测集成 | 9/9 |
+| Story 9.1 账单集成回归 | 5/5 |
+| 日租及无卡结束真实领域回归 | 17/17 |
+
+第一组 32 项约 82 秒，第二组 17 项约 18 秒。完整本机日志为 `E:\SE\.gridline-local\story-8-2-independent-build.log`、`E:\SE\.gridline-local\story-8-2-independent-final.log`、`E:\SE\.gridline-local\story-8-2-independent-sources.log`。
+
+### 验收条件与缺陷关闭
+
+- 同事务事件回滚、唯一业务键、受限 Worker 投递、失败重试、过期租约重领及旧尝试回写均通过。恢复后可见通知保持一条，失败及超时历史保留。
+- 026 到 027 的带历史数据升级通过。价格、配额、保留、有效日租及未解决监测和清理异常保留原时间并进入统一中心。初审提出的旧管理员异常遗漏已通过回填实现关闭。账务待核异常回填同时完成 SQL 复核，专项升级夹具未单独构造该分支。
+- 真实低余额购买、无卡余额耗尽、日租到期及五小时空闲回收均验证领域入口生成通知。监测首个回收用例明确检查 `idle_reclaimed` 通知事件仅一条。日租、无卡通知目标时间与实际权益和结束记录一致。
+- 超过 100 条通知的 API 和 Chrome 分页通过，包含旧重要提醒发现及外来游标拒绝。原实例超过 100 条订单后从提醒进入详情的兼容回归通过。
+- 通知详情、已读和目标深链验证本人归属及角色权限。旧提醒点击重新校验现况，过期动作降级，管理员异常仅显示元数据。
+- 保留 72/24 小时、日租截止和资金保障截止均保持业务原始时刻。延迟、失败及重试不修改权益截止。Chrome 在不同浏览器时区下核对 Asia/Shanghai 到秒展示。
+- 请求失败后的重试、已读持久化、清理请求响应丢失后按原键恢复、管理员异常解决状态刷新均通过。
+- 已查看八张截图，关键文字、时间和操作可读，侧栏、顶栏、列表与异常卡片沿用 V4。真实对象 ID、准确截止、已读和当前动作补充符合本 Story 要求。
+
+通知 Worker 的预先取消信号已通过实际调用验证，并验证未发生领取。崩溃恢复通过真实租约重领和旧尝试拒绝测试验证。本轮未执行通知 Worker 操作系统级 SIGTERM 进程测试。
+
+浏览器重跑更新了四张 Story 8.2 正式页面截图。旧 Story 6.3 测试生成的四张变动截图已还原到本轮开始前的提交内容。
 
 ## 实现与逐项操作
 
@@ -43,4 +87,16 @@
 
 Story 9.3 紧急结束事件源由后续故事接入通用 `notice_enqueue`。本故事已提供事务通知入口和受限投递流程，邮件为可选范围。运行时须同时配置产生领域事件的 Worker 与统一通知 Worker。
 
-开发自测与只读意见已记入实施规格。独立验收 Agent 将复核代码、命令、页面和证据，再由主 Agent 根据真实结果更新 Story 状态和审核记录。
+开发自测与只读意见已记入实施规格。独立验收已完成，结果及覆盖边界见本记录开头。开发测试结果保留作为先前实施证据，最终状态由主 Agent 根据本轮独立结果处理。
+
+## Linux 与历史账务异常补验
+
+2026-12-07，根 Agent 在 WSL Ubuntu、Linux 6.18.58.1、Node.js 26.13.0 下执行当前合并版本。Node 发行包已与官方 SHASUMS256.txt 校验。数据库经本机转发连接隔离 PostgreSQL 18 55435，测试各建随机数据库。
+
+- 完整 `tests/rental.integration.test.mjs` 27/27 通过，0 跳过，包括两项真实租赁 Worker SIGTERM 优雅退出。
+- 完整 `tests/notice.integration.test.mjs` 10/10 通过，0 跳过，包括真实受限通知 Worker 投递、SIGTERM/SIGINT 有界退出和重启后无重复。
+- 026→027 升级夹具增加既有账务待核订单与告警，验证历史时间、未解决状态、对象及唯一通知，补齐此前仅静态核查的分支。
+
+日志为 `E:/SE/.gridline-local/linux-verify/story-8-2-current-rental.log` 和 `E:/SE/.gridline-local/linux-verify/story-8-2-current-notice.log`。上述补验关闭先前段落所列信号测试与账务异常升级夹具缺口。Windows 对新增 POSIX 用例明确跳过，两项实际通过证据来自 Linux。
+
+独立验收与补验通过，按用户授权将 Story 8.2 及 Epic 8 标记为 `done`，并关闭通知消费者回顾行动项。

@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-26-2026 15:56
-last_updated: 12-07-2026 17:10
+last_updated: 12-07-2026 18:00
 project: GRIDLINE
 project_key: NOKEY
 tracking_system: file-system
@@ -81,9 +81,9 @@ development_status:
   7-4-删除个人镜像与管理额度: done
   epic-7-retrospective: optional
 
-  epic-8: in-progress
+  epic-8: done
   8-1-模拟监测及小时空闲回收: done
-  8-2-权益-费用与异常通知: review
+  8-2-权益-费用与异常通知: done
   epic-8-retrospective: optional
 
   epic-9: in-progress
@@ -135,7 +135,7 @@ action_items:
     action: "Connect the real notification consumer in Story 8.2 and verify claim/retry,
       deduplication, pre-delivery state recheck, and delivery evidence."
     owner: "Story 8.2 owner"
-    status: open
+    status: done
     ref: "_bmad-output/implementation-artifacts/sprint-1-retrospective-2026-11-28.md"
   - id: "sprint-1-retro-s1-07-sprint2-gates"
     epic: 2

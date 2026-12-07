@@ -1,7 +1,8 @@
 import { before,after,test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes,randomUUID,scrypt } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { readFileSync, readdirSync } from 'node:fs';
 import pg from 'pg';
@@ -100,7 +101,22 @@ before(async()=>{
  await pool.query('SELECT retention_scan(100)');
  await pool.query("INSERT INTO monitor_alerts(rental_id,detail,phase) VALUES($1,'synthetic old failure','sampling')",[daily.rentalId]);
  await pool.query("INSERT INTO retention_failures(instance_id,attempt,detail,occurred_at) VALUES($1,1,'synthetic old cleanup',clock_timestamp())",[retained.instanceId]);
- legacy={daily,retained,admin};
+ const billing=await fixture('hour','23 hours','s01');
+ const billingClient=await pool.connect();
+ try {
+  await billingClient.query('BEGIN');
+  await billingClient.query("UPDATE hourly_rentals SET status='billing_pending',ended_at=NULL,billing_pending_since=clock_timestamp() WHERE id=$1",[billing.rentalId]);
+  await billingClient.query("UPDATE rental_instances SET run_state='gpu_running',data_state='active_data',retained_until=NULL WHERE id=$1",[billing.instanceId]);
+  await billingClient.query('UPDATE rental_allocations SET active=true WHERE rental_id=$1',[billing.rentalId]);
+  await billingClient.query("UPDATE server_capacity SET gpu_occupied=gpu_occupied+1,cpu_occupied=cpu_occupied+1,memory_gib_occupied=memory_gib_occupied+1 WHERE id='s01'");
+  await billingClient.query('INSERT INTO student_gpu_usage(user_id,occupied_gpu) VALUES($1,1)',[billing.userId]);
+  await billingClient.query(`INSERT INTO rental_incidents(rental_id,opened_at,severity,updated_at,detail,assigned_to)
+   VALUES($1,clock_timestamp(),'warning',clock_timestamp(),'synthetic old billing failure',$2)`,[billing.rentalId,admin.id]);
+  await billingClient.query(`INSERT INTO rental_incident_actions(rental_id,actor_user_id,action,reason,occurred_at)
+   VALUES($1,$2,'alert','synthetic old billing failure',clock_timestamp())`,[billing.rentalId,admin.id]);
+  await billingClient.query('COMMIT');
+ } catch(error) {await billingClient.query('ROLLBACK');throw error} finally {billingClient.release()}
+ legacy={daily,retained,billing,admin};
  execFileSync(process.execPath,['scripts/migrate.mjs'],{env:{...process.env,MIGRATION_DATABASE_URL:url.href}});
  workerRole=`gridline_notice_check_${randomBytes(5).toString('hex')}`;
  const password=randomBytes(24).toString('hex');
@@ -131,8 +147,16 @@ test('026 upgrade imports old price, quota, retention, active daily and unresolv
  const rental=(await pool.query('SELECT scheduled_end_at FROM hourly_rentals WHERE id=$1',[legacy.daily.rentalId])).rows[0];
  assert.equal(new Date(daily.find(n=>n.kind==='daily_expiring').targetAt).getTime(),rental.scheduled_end_at.getTime());
  assert.deepEqual((await list(legacy.retained.userId)).map(n=>n.kind).sort(),['retention_24','retention_72']);
- assert.deepEqual((await list(legacy.admin.id,'admin')).map(n=>n.kind).sort(),['monitor_exception','retention_exception']);
+ const alerts=await list(legacy.admin.id,'admin');
+ assert.deepEqual(alerts.map(n=>n.kind).sort(),['billing_exception','monitor_exception','retention_exception']);
+ const billingAlert=alerts.find(n=>n.kind==='billing_exception');
+ assert.equal(billingAlert.objectId,legacy.billing.rentalId);
+ assert.equal(billingAlert.incidentState,'open');
+ assert.equal(JSON.stringify(billingAlert).includes('synthetic old billing failure'),false);
+ const source=(await pool.query("SELECT occurred_at FROM rental_incident_actions WHERE rental_id=$1 AND action='alert'",[legacy.billing.rentalId])).rows[0];
+ assert.equal(new Date(billingAlert.targetAt).getTime(),source.occurred_at.getTime());
  await deliver();assert.equal((await list(legacy.daily.userId)).length,4);
+ assert.equal((await list(legacy.admin.id,'admin')).filter(n=>n.kind==='billing_exception').length,1);
 });
 test('source transactions roll back notifications; price and quota reminders are delivered once',async()=>{
  const owner=await apiAccount('student'),admin=await apiAccount('admin');
@@ -295,3 +319,68 @@ test('stable inbox cursor discovers older notices beyond 100 and rejects foreign
  const stable=await (await fetch(path+'?after='+first.nextCursor,{headers:{Cookie:auth.cookie}})).json();
  assert.deepEqual(stable.notices.map(n=>n.id),second.notices.map(n=>n.id));
 });
+
+async function runDaemonUntilDelivered(recipientId, expectedCount, signal) {
+ const daemon=spawn(process.execPath,['scripts/notice-worker.mjs'],{
+  env:{...process.env,NOTICE_WORKER_DATABASE_URL:workerUrl,NOTICE_WORKER_POLL_MS:'1000'},
+  stdio:['ignore','ignore','pipe'],
+ });
+ let diagnostics='',spawnError;
+ daemon.stderr.on('data',chunk=>{diagnostics=(diagnostics+String(chunk)).slice(-2000)});
+ daemon.on('error',error=>{spawnError=error});
+ const closed=new Promise(resolve=>daemon.once('close',(code,exitSignal)=>resolve({code,signal:exitSignal})));
+ try {
+  const deadline=Date.now()+8000;
+  let delivered=0;
+  while(Date.now()<deadline) {
+   if(spawnError)throw spawnError;
+   assert.equal(daemon.exitCode,null,`通知 Worker 提前退出 ${diagnostics}`);
+   assert.equal(daemon.signalCode,null,`通知 Worker 提前收到信号 ${diagnostics}`);
+   delivered=(await pool.query('SELECT count(*)::int AS n FROM notice_inbox WHERE recipient_id=$1',[recipientId])).rows[0].n;
+   if(delivered===expectedCount)break;
+   await delay(25);
+  }
+  assert.equal(delivered,expectedCount,`真实通知 Worker 未完成投递 ${diagnostics}`);
+  const stoppedAt=Date.now(),timeout=new globalThis.AbortController();
+  try {
+   assert.equal(daemon.kill(signal),true);
+   const exit=await Promise.race([
+    closed,
+    delay(8000,undefined,{signal:timeout.signal}).then(()=>{throw new Error(`通知 Worker 未在8秒内响应 ${signal}`)}),
+   ]);
+   assert.deepEqual(exit,{code:0,signal:null},diagnostics);
+   assert.ok(Date.now()-stoppedAt<8000);
+  } finally {timeout.abort()}
+ } finally {
+  if(daemon.exitCode===null&&daemon.signalCode===null)daemon.kill('SIGKILL');
+  await closed;
+ }
+}
+
+for(const signal of ['SIGTERM','SIGINT']) {
+ test(`real notice daemon delivers, exits within bounds on ${signal}, and restarts without duplication`,{
+  skip:process.platform==='win32'?'POSIX signal exit semantics require Linux verification':false,
+  timeout:40000,
+ },async()=>{
+  const owner=await apiAccount('student');
+  await pool.query(`SELECT notice_enqueue($1,'student','price_change','server','s03','进程测试首条通知','真实Worker投递',
+   clock_timestamp(),clock_timestamp(),clock_timestamp(),'process_test','first')`,[owner.id]);
+  await runDaemonUntilDelivered(owner.id,1,signal);
+  const first=(await pool.query(`SELECT e.id,o.attempts,i.id AS inbox_id FROM notice_events e
+   JOIN notice_outbox o ON o.event_id=e.id JOIN notice_inbox i ON i.event_id=e.id
+   WHERE e.recipient_id=$1`,[owner.id])).rows[0];
+  assert.equal(first.attempts,1);
+  await pool.query(`SELECT notice_enqueue($1,'student','price_change','server','s01','进程重启后通知','真实Worker重启',
+   clock_timestamp(),clock_timestamp(),clock_timestamp(),'process_test','second')`,[owner.id]);
+  await runDaemonUntilDelivered(owner.id,2,signal);
+  const afterRestart=(await pool.query(`SELECT o.attempts,count(i.id)::int AS copies,min(i.id::text) AS inbox_id
+   FROM notice_outbox o JOIN notice_inbox i ON i.event_id=o.event_id
+   WHERE o.event_id=$1 GROUP BY o.attempts`,[first.id])).rows[0];
+  assert.equal(afterRestart.attempts,1);
+  assert.equal(afterRestart.copies,1);
+  assert.equal(afterRestart.inbox_id,first.inbox_id);
+  const rows=await list(owner.id);
+  assert.equal(rows.length,2);
+  assert.equal(new Set(rows.map(row=>row.id)).size,2);
+ });
+}
