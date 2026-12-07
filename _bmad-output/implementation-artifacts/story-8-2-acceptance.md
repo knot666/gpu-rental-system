@@ -100,3 +100,9 @@ Story 9.3 紧急结束事件源由后续故事接入通用 `notice_enqueue`。�
 日志为 `E:/SE/.gridline-local/linux-verify/story-8-2-current-rental.log` 和 `E:/SE/.gridline-local/linux-verify/story-8-2-current-notice.log`。上述补验关闭先前段落所列信号测试与账务异常升级夹具缺口。Windows 对新增 POSIX 用例明确跳过，两项实际通过证据来自 Linux。
 
 独立验收与补验通过，按用户授权将 Story 8.2 及 Epic 8 标记为 `done`，并关闭通知消费者回顾行动项。
+
+## 合并后的全量数据库回归
+
+2026-12-07，基于 `baec38c` 合并版本在 Linux / Node.js 26.13.0 执行全部 17 个 `tests/*.integration.test.mjs`，结果 163/163 通过，0 失败、0 跳过，耗时约 349 秒。运行使用新建的外层随机 `_test` 库，旧套件在该库运行，新套件继续创建各自随机库，结束后清理，避免历史共享测试库的迁移漂移。
+
+等效命令为 `node --test --test-concurrency=1 tests/*.integration.test.mjs`。完整日志保存在 `E:/SE/.gridline-local/linux-verify/story-8-2-all-integration.log`，实际运行包装脚本为同目录 `run-all.mjs`。覆盖身份、钱包、资源池、配额、小时及日租、无卡、保留与恢复、模板、镜像、监测、通知和 Story 9.1 账单的当前集成测试。浏览器证据沿用本记录前述独立执行结果。
