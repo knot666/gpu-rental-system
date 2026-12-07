@@ -2,7 +2,9 @@
 
 ## 当前状态
 
-2026-12-07 完成实现并交独立 Agent 复核。最终 Linux 全量回归和 Story 状态由主任务汇总。本文件记录开发与独立测试事实，人工决策日志由真实用户反馈支持。
+2026-12-07，Story 9.2 独立技术验收通过，状态为 done。验收代码为 b1e9ff0，根任务完成 Linux 修复后复跑并核对独立评审、浏览器及备份证据。
+
+用户人工审核通过（用户授权验收 Agent 代为执行，非用户逐项亲测）。本次授权验收不计作用户亲自否决或实质修改 AI 输出的决策条目。
 
 ## 实现与验收映射
 
@@ -31,9 +33,17 @@
 - 随后的审计修复及实际并发补测记录于 `E:/SE/.gridline-local/story-9-2-reconciliation-final.log`。对账和竞态共 14 项，12 通过，0 失败，2 项 API POSIX 信号测试在 Windows 明确跳过。
 - 独立 Agent 复核对账与升级曾获得 10/10，真实购买竞态新增 2/2。复核指出 pending 崩溃窗口、API 信号关闭和冻结入口测试精度问题，当前实现及测试已经修复。
 - 主任务 Linux 已执行通知、清理、租借 Worker 定向 51/51，覆盖 Windows 涉及的信号场景，日志为 `E:/SE/.gridline-local/linux-verify/story-9-2-notice-cleanup-rental.log`。
-- Linux 首轮完整集成排除已在 Windows 实际验证的 backup 5 项，共 178 项，177 通过、1 失败、0 跳过，487.53 秒。两个 API 信号关闭测试全部通过。唯一失败来自故障注入连接使用 Windows 网关地址的端口 1，在 WSL 表现为连接中断；测试已改用明确的本机 `127.0.0.1:1`，保留原 ECONNREFUSED 断言，主任务正在复跑。
-- 最终生产构建、lint、typecheck 及 diff whitespace 检查通过。最后健康状态展示修正后的对账 12 项和 Chrome 2 项合计 14 项，12 通过、0 失败、2 项 POSIX 信号测试在 Windows 跳过，耗时 43.19 秒。日志为 `E:/SE/.gridline-local/story-9-2-final-targeted-browser.log`，Chrome 两项全部通过且已重生成四组对比图。
+- Linux 首轮完整集成排除已在 Windows 实际验证的 backup 5 项，共 178 项，177 通过、1 失败、0 跳过，487.53 秒。两个 API 信号关闭测试全部通过。唯一失败来自故障注入连接使用 Windows 网关地址的端口 1，在 WSL 表现为连接中断；测试已改用明确的本机 `127.0.0.1:1`，保留原 ECONNREFUSED 断言，修复后复跑结果见下文最终独立验收。
+- 最终生产构建、lint、typecheck 通过。最后健康状态展示修正后的对账 12 项和 Chrome 2 项合计 14 项，12 通过、0 失败、2 项 POSIX 信号测试在 Windows 跳过，耗时 43.19 秒。日志为 `E:/SE/.gridline-local/story-9-2-final-targeted-browser.log`，Chrome 两项全部通过且已重生成四组对比图。
 - 数据库测试全部使用 PG18 55435 上的随机 `_test` 数据库。旧测试整体运行时额外套一层随机测试库。演示数据库位于 55432。
+
+## 最终独立验收
+
+根任务在 Linux 对 b1e9ff0 执行 reconciliation、reconciliation-race、reconciliation-upgrade 三组测试，15/15 通过，0 失败、0 跳过，耗时 79.42 秒。日志为 `E:/SE/.gridline-local/linux-verify/story-9-2-final-targeted.log`。该次实际执行包含故障地址修复后的 API/Worker 断连恢复、两项 API 信号退出、崩溃日志恢复、真实购买与冻结双次序竞态及历史升级。
+
+独立验收 Agent scope_9_2 已复核最终实现、Windows 定向记录、Chrome 与备份原始日志，根任务的 Linux 15/15 满足其最终通过条件。全套覆盖依据为首轮 Linux 177/178、唯一失败修复后的上述 15/15，以及 Windows 真实备份恢复 5/5。首轮完整运行的失败记录保留，未声明重新执行整套后获得 178/178。
+
+对 `780584f..b1e9ff0` 执行的格式检查报告五处文件末尾额外空行，其中包含继承文件。该格式问题不影响功能验收，本记录不将该范围描述为格式检查通过。
 
 ## 浏览器与备份证据
 

@@ -2,7 +2,7 @@
 title: 'Story 9.2 管理员发放余额与全量对账'
 type: feature
 created: '2026-12-07'
-status: in-review
+status: done
 route: dispatch
 story_key: 9-2-管理员发放余额与全量对账
 baseline_commit: 780584f00eda66ff667825c4ed5d95d50b0fbab2
@@ -66,7 +66,7 @@ context:
 - [x] 独立持久故障审计、恢复导入、Worker 心跳/滞后、API 延迟告警。
 - [x] 真实加密备份恢复命令及隔离恢复验证。
 - [x] 隔离 PG18 全矩阵、真实 Chrome/V4 四组截图、构建与回归验证。
-- [ ] 保存实际验证输出，交独立 Agent 复核，最终 Linux 全量及信号回归由主任务汇总后关闭。
+- [x] 保存实际验证输出，独立 Agent 复核通过。根任务汇总 Linux 完整回归及修复后 15/15 定向复跑，信号退出用例实际通过，详见 story-9-2-acceptance.md。
 
 ## Implementation Notes
 
