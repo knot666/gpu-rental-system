@@ -2,7 +2,7 @@
 title: 'Story 9.1 学生订单、余额和可追溯账单'
 type: 'feature'
 created: '2026-12-07'
-status: 'in-review'
+status: 'done'
 route: 'dispatch'
 review_loop_iteration: 0
 baseline_commit: '4d255df2e434f80f5811cc2e773f4a35804b47d0'
@@ -87,4 +87,4 @@ Given 历史变价、日块、镜像进位及退款，when 学生查询，then �
 
 最近一轮定向运行结果 6/6，日志保存于本地 `E:/SE/.gridline-local/story-9-1-final-tests.log`。旧钱包套件最初使用历史共享测试库出现 `image_bill_current` 缺失，根 Agent 接手使用外层随机数据库复测。该次失败不计为通过，完整项目回归以根 Agent 的记录为准。
 
-Sprint 状态保持 `in-progress`，等待根 Agent 完成独立验收及合并。
+2026-12-07，独立验收 6/6 通过，按用户授权将 Story 标记为 `done`。验收过程及授权执行方式见 `story-9-1-acceptance.md`。另在随机新库执行旧钱包集成测试 9/9 通过。
