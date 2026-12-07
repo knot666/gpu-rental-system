@@ -173,10 +173,12 @@ test('账本故障待核保权益，退租受理时刻与恢复后唯一终结',
  assert.equal(order.status,201,JSON.stringify(order.data));
  const rid=order.data.id;
  // 仅隔离测试库由迁移账号故障注入暂时破坏钱包快照；运行角色不能执行该操作。
+ await pool.query('ALTER TABLE wallet_accounts DISABLE TRIGGER zz_reconciliation_complete');
  await pool.query('ALTER TABLE wallet_accounts DISABLE TRIGGER wallet_snapshot_account');
  await pool.query('ALTER TABLE wallet_accounts DISABLE TRIGGER wallet_sequence_snapshot');
  await pool.query('UPDATE wallet_accounts SET balance_minor=balance_minor+1 WHERE user_id=$1',[student.id]);
  await pool.query('ALTER TABLE wallet_accounts ENABLE TRIGGER wallet_snapshot_account');
+ await pool.query('ALTER TABLE wallet_accounts ENABLE TRIGGER zz_reconciliation_complete');
  await pool.query('ALTER TABLE wallet_accounts ENABLE TRIGGER wallet_sequence_snapshot');
  const pending=await call(`/${rid}/end`,studentAuth,{});assert.equal(pending.status,201,JSON.stringify(pending.data));
  assert.equal(pending.data.status,'billing_pending');assert.ok(pending.data.acceptedEndAt);
@@ -440,9 +442,11 @@ test('并发恢复单次豁免；迟到退租记录首次受理、豁免费用�
 });
 test('全部订单冻结汇总不符时保留待核事件；修复后恢复不重复扣款',async()=>{
  const order=await purchaseOn('s01');assert.equal(order.result.status,201,JSON.stringify(order.result));const rid=order.result.data.id;
+ await pool.query('ALTER TABLE wallet_accounts DISABLE TRIGGER zz_reconciliation_complete');
  await pool.query('ALTER TABLE wallet_accounts DISABLE TRIGGER rental_reservation_account');
  await pool.query('UPDATE wallet_accounts SET reserved_minor=reserved_minor+1 WHERE user_id=$1',[student.id]);
  await pool.query('ALTER TABLE wallet_accounts ENABLE TRIGGER rental_reservation_account');
+ await pool.query('ALTER TABLE wallet_accounts ENABLE TRIGGER zz_reconciliation_complete');
  try {
   const pending=await call(`/${rid}/end`,studentAuth,{});assert.equal(pending.status,201,JSON.stringify(pending));assert.equal(pending.data.status,'billing_pending');
   assert.equal((await pool.query('SELECT active FROM rental_allocations WHERE rental_id=$1',[rid])).rows[0].active,true);

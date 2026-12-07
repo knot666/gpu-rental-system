@@ -182,11 +182,20 @@ export class WalletService {
     const normalizedOriginal = kind === 'reversal' ? (originalTransactionId as string).toLowerCase() : null;
     const keyHash = hash(key);
     const requestHash = hash(JSON.stringify({ kind, actorUserId: user.id, input, ...(compensation ? { compensation: true } : {}) }));
+    let reducesBalance = kind === 'reversal';
+    if (compensation) {
+      const original = await this.db.query<{ amount_minor: string }>(
+        "SELECT amount_minor FROM wallet_entries WHERE transaction_id=$1 AND side='wallet'", [normalizedOriginal]);
+      if (!original.rowCount) throw invalid();
+      reducesBalance = BigInt(original.rows[0].amount_minor) > 0n;
+    }
     if (kind === 'reversal') {
       // 已提交请求优先按原幂等响应重放；后来发生的待核不能改写旧请求的结果。
       const committed = await this.db.query<{ request_hash: Buffer; result: Posted }>(
         'SELECT request_hash,result FROM wallet_idempotency WHERE key_hash=$1', [keyHash]);
       if (committed.rowCount) return this.replay(committed.rows[0], requestHash);
+    }
+    if (reducesBalance) {
       // 单独提交临近租借的续保/待核：后续冲正失败也不能回滚已经确认的权益保护。
       // 此处先走配额账户、服务器、租借、钱包的领域锁序，下面的冲正事务才锁钱包。
       let prepared: { rows: { allowed: boolean }[] } | undefined;
@@ -217,10 +226,11 @@ export class WalletService {
       const raced = await client.query<{ request_hash: Buffer; result: Posted }>(
         'SELECT request_hash,result FROM wallet_idempotency WHERE key_hash=$1', [keyHash]);
       if (raced.rowCount) return this.replay(raced.rows[0], requestHash);
+      await client.query('SELECT pg_advisory_xact_lock_shared(920029)');
       const target = await client.query<{ eligible: boolean }>('SELECT wallet_lock_student($1) AS eligible', [normalizedTarget]);
       if (!target.rows[0]?.eligible) throw new AuthError(404, 'NOT_FOUND', '学生账号不存在');
       await client.query('INSERT INTO wallet_accounts(user_id) VALUES ($1) ON CONFLICT DO NOTHING', [normalizedTarget]);
-      if (kind === 'reversal') await client.query('SELECT image_bill_current($1)', [normalizedTarget]);
+      if (reducesBalance) await client.query('SELECT image_bill_current($1)', [normalizedTarget]);
       const wallet = await client.query<{ balance_minor: string; reserved_minor: string; last_sequence: string }>('SELECT balance_minor,reserved_minor,last_sequence FROM wallet_accounts WHERE user_id=$1 FOR UPDATE', [normalizedTarget]);
       const before = BigInt(wallet.rows[0].balance_minor);
       const amount = BigInt(amountMinor);
@@ -238,7 +248,7 @@ export class WalletService {
       }
       const after = before + signed;
       if (after < BigInt(wallet.rows[0].reserved_minor)) throw new AuthError(422, 'INSUFFICIENT_BALANCE', '可用余额不足，无法冲正');
-      if (kind === 'reversal') {
+      if (reducesBalance) {
         const due = await client.query<{ allowed: boolean }>('SELECT rental_wallet_spend_allowed($1) AS allowed',[normalizedTarget]);
         if (!due.rows[0].allowed) throw new AuthError(409,'BILLING_PENDING','请先处理临近或逾期订单，暂缓减少余额');
       }

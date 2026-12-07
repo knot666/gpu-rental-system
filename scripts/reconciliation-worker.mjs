@@ -7,7 +7,7 @@ const connectionString = process.env.RENTAL_WORKER_DATABASE_URL;
 if (!connectionString) throw new Error('缺少受限 Worker 数据库连接');
 const pool = new pg.Pool({ connectionString, max: 1, connectionTimeoutMillis: 3000,
   query_timeout: 20000, options: '-c statement_timeout=15000 -c lock_timeout=3000' });
-const shutdown = new AbortController();
+const shutdown = new globalThis.AbortController();
 for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => shutdown.abort());
 try {
   while (!shutdown.signal.aborted) {

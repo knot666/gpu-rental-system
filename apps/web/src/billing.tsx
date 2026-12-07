@@ -22,6 +22,7 @@ type Detail = Order & {
   instanceId?: string; scheduledEndAt?: string | null; accountedThrough?: string; paidThrough?: string;
   endReason?: string | null; initialPriceVersionId?: string; gpu?: number; cpu?: number; memoryGiB?: number; storageGiB?: number;
   refundedMinor?: string; reservedMinor?: string; exactMinor?: string; rounding: string;
+  compensationMinor?: string; netChargedMinor?: string;
   usedGiB?: number; rateMinorPerGiBHour?: string; seconds?: string; carryBeforeMinor?: string;
   carryAfterMinor?: string; waivedMinor?: string; exactPeriodMinor?: string; policyEffectiveAt?: string;
   priceSegments?: Segment[]; dayBlocks?: Block[]; transactions: Transaction[];
@@ -137,6 +138,7 @@ export function BillingOrders({ selectedId, onSelect }: { selectedId: string | n
           <div className="summary-row"><span>价格政策生效时间</span><b>{localTime(detail.policyEffectiveAt)}</b></div>
           <p>本段 {detail.seconds} 秒 × {detail.usedGiB} GiB × {detail.rateMinorPerGiBHour} 分 ÷ 3600 = {detail.exactPeriodMinor} 分。</p>
           <p>前期结转 {detail.carryBeforeMinor} 分，豁免 {detail.waivedMinor} 分，本期实扣 {detail.chargedMinor} 分，结转下期 {detail.carryAfterMinor} 分。</p>
+          {detail.compensationMinor !== undefined && <p>关联补偿 {money(detail.compensationMinor)} 币，补偿后净费用 {money(detail.netChargedMinor ?? detail.chargedMinor)} 币。</p>}
         </> : <>
           <div className="summary-row"><span>资源</span><b>{detail.gpu} GPU · {detail.cpu} CPU · {detail.memoryGiB} GiB 内存 · {detail.storageGiB} GiB 存储</b></div>
           <div className="summary-row"><span>初始价格版本</span><b>{detail.initialPriceVersionId}</b></div>
@@ -144,6 +146,7 @@ export function BillingOrders({ selectedId, onSelect }: { selectedId: string | n
           <div className="summary-row"><span>计划到期 / 结束原因</span><b>{localTime(detail.scheduledEndAt)} / {detail.endReason ?? '—'}</b></div>
           <div className="summary-row"><span>预扣 / 当前预留</span><b>{money(detail.prepaidMinor)} / {money(detail.reservedMinor ?? '0')} 币</b></div>
           <div className="summary-row"><span>{detail.mode === 'day' ? '已确认费用 / 退款' : '累计实扣 / 退款'}</span><b>{money(detail.chargedMinor)} / {money(detail.refundedMinor ?? '0')} 币</b></div>
+          {detail.compensationMinor !== undefined && <div className="summary-row"><span>关联补偿 / 补偿后净费用</span><b>{money(detail.compensationMinor)} / {money(detail.netChargedMinor ?? detail.chargedMinor)} 币</b></div>}
           <p>累计精确费用 {detail.exactMinor} 分。</p>
         </>}
         <p>{detail.rounding}</p>

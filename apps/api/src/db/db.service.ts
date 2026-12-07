@@ -1,10 +1,11 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnApplicationShutdown, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Pool, PoolClient, QueryResultRow } from 'pg';
 import { loadConfig } from '../config';
+import { flushAudit } from '../operations/audit';
 
 @Injectable()
-export class DbService implements OnModuleDestroy, OnModuleInit {
-  readonly pool = new Pool({ connectionString: loadConfig().databaseUrl, max: 10 });
+export class DbService implements OnModuleDestroy, OnModuleInit, OnApplicationShutdown {
+  readonly pool = new Pool({ connectionString: loadConfig().databaseUrl, max: 10, connectionTimeoutMillis: 3000 });
   async onModuleInit() {
     const result = await this.pool.query<{ safe: boolean }>(`
       SELECT pg_has_role(current_user, 'gridline_runtime', 'USAGE')
@@ -29,5 +30,11 @@ export class DbService implements OnModuleDestroy, OnModuleInit {
       throw error;
     } finally { client.release(); }
   }
-  async onModuleDestroy() { await this.pool.end(); }
+  async onModuleDestroy() {
+    try { await flushAudit(); }
+    finally { await this.pool.end(); }
+  }
+  async onApplicationShutdown() {
+    await flushAudit();
+  }
 }

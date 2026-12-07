@@ -74,9 +74,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS $$
      AND ROW(a.instance_id,a.server_id,a.gpu,a.cpu,a.memory_gib,a.storage_gib,a.active)
       =ROW(r.instance_id,r.server_id,r.gpu,r.cpu,r.memory_gib,r.storage_gib,r.status<>'ended'))::text FROM hourly_rentals r
  UNION ALL
- SELECT 'quota_occupied','user',u.user_id::text,u.user_id::text,
-   (SELECT coalesce(sum(r.gpu),0)::text FROM hourly_rentals r WHERE r.user_id=u.user_id AND r.status<>'ended'),u.occupied_gpu::text
- FROM student_gpu_usage u
+ SELECT 'quota_occupied','user',owners.user_id::text,owners.user_id::text,
+   (SELECT coalesce(sum(r.gpu),0)::text FROM hourly_rentals r WHERE r.user_id=owners.user_id AND r.status<>'ended'),coalesce(u.occupied_gpu::text,'0')
+ FROM (SELECT user_id FROM student_gpu_usage UNION SELECT user_id FROM hourly_rentals) owners
+ LEFT JOIN student_gpu_usage u USING(user_id)
  UNION ALL
  SELECT 'storage_holder','user',i.user_id::text,i.id::text,CASE WHEN i.data_state='cleaned' THEN '0' ELSE '1' END,
    (SELECT count(*)::text FROM rental_allocations a WHERE a.instance_id=i.id AND a.storage_holder) FROM rental_instances i
@@ -214,8 +215,20 @@ CREATE TRIGGER reconciliation_image_protect BEFORE UPDATE ON image_accounts FOR 
 -- 新聚合约束覆盖父子 I/U/D，检查事务最终态；既有不可变触发器继续防止历史改写。
 CREATE FUNCTION reconciliation_constraint() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
-DECLARE row_data jsonb; owner_id text; server_id text; bad record; related uuid;
+DECLARE row_data jsonb; owner_id text; server_id text; bad record; related uuid; rules text[];
 BEGIN
+ rules:=CASE
+  WHEN TG_TABLE_NAME='wallet_accounts' THEN ARRAY['wallet_balance','wallet_reserved','wallet_sequence']
+  WHEN TG_TABLE_NAME IN ('wallet_transactions','wallet_entries','wallet_audit','wallet_idempotency') THEN ARRAY['ledger_pair','ledger_audit','wallet_balance','wallet_sequence','rental_charges','day_blocks','image_period']
+  WHEN TG_TABLE_NAME='rental_reservations' THEN ARRAY['wallet_reserved','reservation_order']
+  WHEN TG_TABLE_NAME IN ('rental_reservation_events','rental_reservation_entries') THEN ARRAY['reservation_pair','reservation_order']
+  WHEN TG_TABLE_NAME='hourly_rentals' THEN ARRAY['allocation','quota_occupied','instance_right','rental_charges','hour_rounding','day_blocks','day_recognition','reservation_order']
+  WHEN TG_TABLE_NAME='rental_allocations' THEN ARRAY['capacity','allocation','storage_holder']
+  WHEN TG_TABLE_NAME='server_capacity' THEN ARRAY['capacity']
+  WHEN TG_TABLE_NAME='student_gpu_usage' THEN ARRAY['quota_occupied']
+  WHEN TG_TABLE_NAME='rental_instances' THEN ARRAY['storage_holder','instance_right']
+  WHEN TG_TABLE_NAME IN ('rental_day_blocks','rental_day_recognition_entries') THEN ARRAY['day_blocks','day_recognition','rental_charges']
+  ELSE ARRAY['image_usage','image_charges','image_period'] END;
  FOR row_data IN SELECT data FROM (VALUES(to_jsonb(OLD)),(to_jsonb(NEW))) x(data) WHERE data IS NOT NULL LOOP
   owner_id:=coalesce(row_data->>'user_id',row_data->>'target_user_id');
   server_id:=row_data->>'server_id';
@@ -226,8 +239,8 @@ BEGIN
   related:=(row_data->>'rental_id')::uuid;
   IF related IS NOT NULL THEN SELECT r.user_id::text,r.server_id INTO owner_id,server_id FROM hourly_rentals r WHERE r.id=related; END IF;
   IF row_data->>'event_id' IS NOT NULL THEN SELECT e.user_id::text INTO owner_id FROM rental_reservation_events e WHERE e.id=(row_data->>'event_id')::uuid; END IF;
-  SELECT * INTO bad FROM reconciliation_findings() f WHERE (f.scope_type='user' AND f.scope_id=owner_id)
-   OR (f.scope_type='server' AND f.scope_id=server_id) LIMIT 1;
+  SELECT * INTO bad FROM reconciliation_findings() f WHERE f.rule=ANY(rules)
+   AND ((f.scope_type='user' AND f.scope_id=owner_id) OR (f.scope_type='server' AND f.scope_id=server_id)) LIMIT 1;
   IF FOUND THEN RAISE EXCEPTION '聚合约束失败 % %',bad.rule,bad.object_id USING ERRCODE='23514'; END IF;
  END LOOP;
  RETURN NULL;
@@ -238,7 +251,7 @@ BEGIN
  FOREACH table_name IN ARRAY ARRAY['wallet_accounts','wallet_transactions','wallet_entries','wallet_audit','wallet_idempotency',
   'rental_reservations','rental_reservation_events','rental_reservation_entries','hourly_rentals','rental_allocations','server_capacity',
   'student_gpu_usage','rental_instances','rental_day_blocks','rental_day_recognition_entries','image_accounts','image_billing_periods','private_images'] LOOP
-  EXECUTE format('CREATE CONSTRAINT TRIGGER reconciliation_complete AFTER INSERT OR UPDATE OR DELETE ON %I DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reconciliation_constraint()',table_name);
+  EXECUTE format('CREATE CONSTRAINT TRIGGER zz_reconciliation_complete AFTER INSERT OR UPDATE OR DELETE ON %I DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reconciliation_constraint()',table_name);
  END LOOP;
 END $$;
 
@@ -266,9 +279,19 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
 DECLARE lag numeric;
 BEGIN
  SELECT greatest(0,extract(epoch FROM clock_timestamp()-min(due))) INTO lag FROM (
-  SELECT paid_through due FROM hourly_rentals WHERE status<>'ended'
-  UNION ALL SELECT billed_through+interval '1 minute' FROM image_accounts WHERE used_gib>0 AND frozen_at IS NULL
-  UNION ALL SELECT retained_until FROM rental_instances WHERE data_state='retained'
+  SELECT CASE WHEN r.rental_mode='day' THEN least(r.scheduled_end_at,
+    coalesce((SELECT min(b.starts_at) FROM rental_day_blocks b WHERE b.rental_id=r.id AND b.day_index>1 AND b.amount_minor>0
+      AND NOT EXISTS(SELECT 1 FROM rental_day_recognition_entries e WHERE e.rental_id=b.rental_id AND e.day_index=b.day_index AND e.account='revenue')),
+      r.scheduled_end_at))
+    WHEN r.status='billing_pending' THEN coalesce(r.billing_pending_since,r.paid_through)
+    ELSE r.paid_through-(SELECT advance_seconds*interval '1 second' FROM rental_billing_policy WHERE singleton) END due
+  FROM hourly_rentals r WHERE r.status<>'ended' AND p_component='rental'
+  UNION ALL SELECT billed_through+interval '1 minute' FROM image_accounts WHERE used_gib>0 AND frozen_at IS NULL AND p_component='image'
+  UNION ALL SELECT retained_until FROM rental_instances WHERE data_state='retained' AND p_component='retention'
+  UNION ALL SELECT e.available_at FROM notice_events e JOIN notice_outbox o ON o.event_id=e.id
+    WHERE o.state IN ('pending','sending','failed') AND p_component='notice'
+  UNION ALL SELECT coalesce((SELECT max(s.sampled_at) FROM monitor_samples s WHERE s.rental_id=r.id),r.starts_at)+interval '30 seconds'
+    FROM hourly_rentals r WHERE r.status='active' AND r.rental_mode='hour' AND p_component='monitor'
  ) pending;
  INSERT INTO operational_heartbeats(component,seen_at,last_success_at,lag_seconds,detail)
  VALUES(p_component,clock_timestamp(),CASE WHEN p_success THEN clock_timestamp() END,coalesce(lag,0),p_detail)
@@ -281,6 +304,7 @@ REVOKE ALL ON FUNCTION reconciliation_findings(),reconciliation_assert_open(uuid
  reconciliation_constraint(),reconciliation_protect_rights(),operational_record(jsonb),operational_heartbeat(text,boolean,jsonb),
  rental_purchase(uuid,text,integer,integer,integer,integer,bigint,bigint,bytea,bytea,integer,uuid,uuid),private_image_save(uuid,uuid,text,bytea,bytea) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION reconciliation_findings(),reconciliation_run(uuid,text,text),operational_record(jsonb),operational_heartbeat(text,boolean,jsonb) TO gridline_runtime,gridline_rental_worker;
+GRANT EXECUTE ON FUNCTION operational_record(jsonb),operational_heartbeat(text,boolean,jsonb) TO gridline_notice_worker,gridline_retention_worker;
 GRANT EXECUTE ON FUNCTION rental_purchase(uuid,text,integer,integer,integer,integer,bigint,bigint,bytea,bytea,integer,uuid,uuid),private_image_save(uuid,uuid,text,bytea,bytea) TO gridline_runtime;
 GRANT SELECT ON reconciliation_runs,reconciliation_holds,reconciliation_actions,operational_events,operational_heartbeats TO gridline_runtime;
 
@@ -339,7 +363,9 @@ BEGIN
   ELSIF row_id.rule='capacity' THEN
    UPDATE server_capacity SET gpu_occupied=(row_id.expected::jsonb->>0)::integer,cpu_occupied=(row_id.expected::jsonb->>1)::integer,
     memory_gib_occupied=(row_id.expected::jsonb->>2)::integer,storage_gib_occupied=(row_id.expected::jsonb->>3)::integer WHERE id=row_id.scope_id;
-  ELSIF row_id.rule='quota_occupied' THEN UPDATE student_gpu_usage SET occupied_gpu=row_id.expected::integer WHERE user_id=row_id.scope_id::uuid;
+  ELSIF row_id.rule='quota_occupied' THEN
+   INSERT INTO student_gpu_usage(user_id,occupied_gpu) VALUES(row_id.scope_id::uuid,row_id.expected::integer)
+    ON CONFLICT(user_id) DO UPDATE SET occupied_gpu=EXCLUDED.occupied_gpu;
   ELSIF row_id.rule='image_usage' THEN UPDATE image_accounts SET used_gib=row_id.expected::integer WHERE user_id=row_id.scope_id::uuid;
   END IF;
  END LOOP;
@@ -374,4 +400,20 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION billing_detail(uuid,text),billing_detail_before_reconciliation(uuid,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION billing_detail(uuid,text) TO gridline_runtime;
+
+-- 在领域函数首个业务行锁之前取得共享 gate。内部嵌套调用复用本事务锁。
+-- 包括 API 的到期准备、结束/恢复，以及 Worker 的计费、回收和保留清理入口。
+DO $$
+DECLARE target record; definition text;
+BEGIN
+ FOR target IN SELECT p.oid FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_language l ON l.oid=p.prolang
+  WHERE n.nspname='public' AND l.lanname='plpgsql' AND p.provolatile='v' AND p.prorettype<>'trigger'::regtype
+   AND (p.proname LIKE 'rental_%' OR p.proname LIKE 'image_%' OR p.proname LIKE 'private_image_%'
+     OR p.proname LIKE 'retention_%' OR p.proname='monitor_process')
+   AND p.proname NOT IN ('rental_purchase','private_image_save') LOOP
+  definition:=pg_get_functiondef(target.oid);
+  definition:=regexp_replace(definition,'\mBEGIN\M','BEGIN PERFORM pg_advisory_xact_lock_shared(920029);','i');
+  EXECUTE definition;
+ END LOOP;
+END $$;
 

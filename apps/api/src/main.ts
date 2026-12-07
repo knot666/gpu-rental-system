@@ -5,11 +5,12 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { HttpErrorFilter } from './http-error.filter';
 import { loadConfig } from './config';
-import { persistEvent } from './operations/audit';
+import { persistEventAsync } from './operations/audit';
 import type { Request, Response } from 'express';
 
 export async function start(portOverride?: number) {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: true });
+  app.enableShutdownHooks(['SIGTERM', 'SIGINT']);
   const trustedProxies = loadConfig().trustedProxyCidrs;
   app.set('trust proxy', trustedProxies.length ? trustedProxies : false);
   app.use((request: Request & { requestId?: string }, response: Response, next: () => void) => {
@@ -19,9 +20,10 @@ export async function start(portOverride?: number) {
     response.setHeader('Cache-Control', 'no-store');
     response.once('finish', () => {
       try {
-        persistEvent({ component: 'api', operation: request.method === 'POST' && request.path === '/api/v1/student/rentals' ? 'purchase' : 'request',
+        void persistEventAsync({ component: 'api', operation: request.method === 'POST' && request.path === '/api/v1/student/rentals' ? 'purchase' : 'request',
           requestId: request.requestId, outcome: response.statusCode >= 500 ? 'error' : 'ok',
-          durationMs: Math.round(performance.now() - started), detail: { status: response.statusCode } });
+          durationMs: Math.round(performance.now() - started), detail: { status: response.statusCode } })
+          .catch(() => console.error('独立审计写入失败', request.requestId));
       } catch { console.error('独立审计写入失败', request.requestId); }
     });
     next();

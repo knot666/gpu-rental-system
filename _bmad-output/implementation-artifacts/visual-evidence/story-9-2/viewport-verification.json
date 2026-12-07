@@ -1,0 +1,22 @@
+[
+  {
+    "width": 1280,
+    "theme": "light",
+    "horizontalOverflow": false
+  },
+  {
+    "width": 1280,
+    "theme": "dark",
+    "horizontalOverflow": false
+  },
+  {
+    "width": 655,
+    "theme": "light",
+    "horizontalOverflow": false
+  },
+  {
+    "width": 655,
+    "theme": "dark",
+    "horizontalOverflow": false
+  }
+]

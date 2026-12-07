@@ -59,7 +59,8 @@ export class ReconciliationController {
     await importAudit(this.db.pool);
     const heartbeat = await this.db.query(`SELECT required.component,h.seen_at,h.last_success_at,h.lag_seconds,
       h.seen_at IS NULL OR h.seen_at<clock_timestamp()-interval '90 seconds' AS stale,
-      coalesce(h.lag_seconds>120,false) AS delayed
+      coalesce(h.lag_seconds>120,false) AS delayed,
+      h.seen_at IS NOT NULL AND (h.last_success_at IS NULL OR h.last_success_at<h.seen_at) AS failed
       FROM unnest(ARRAY['rental','image','retention','monitor','notice','reconciliation']) required(component)
       LEFT JOIN operational_heartbeats h USING(component) ORDER BY required.component`);
     const api = await this.db.query(`SELECT operation,count(*)::integer AS requests,

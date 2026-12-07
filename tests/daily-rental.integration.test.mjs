@@ -375,17 +375,10 @@ test('日租切换只允许有效本人订单，锁等待跨截止拒绝，空�
   assert.match(hourSwitch.body.message, /仅日租/);
 
   // 调整测试订单的时间，不改变应用时钟或生产数据。测试截止点附近的真实锁等待。
-  const fixture = await pool.connect();
-  try {
-    await fixture.query('BEGIN');
-    await fixture.query('ALTER TABLE hourly_rentals DISABLE TRIGGER rental_day_terms_no_update');
-    await fixture.query(`WITH cutoff AS (SELECT clock_timestamp() + interval '3 seconds' AS at)
-      UPDATE hourly_rentals r SET starts_at=cutoff.at-interval '24 hours', scheduled_end_at=cutoff.at,
-        paid_through=cutoff.at, accounted_through=cutoff.at-interval '24 hours'
-      FROM cutoff WHERE r.id=$1`, [rentalId]);
-    await fixture.query('ALTER TABLE hourly_rentals ENABLE TRIGGER rental_day_terms_no_update');
-    await fixture.query('COMMIT');
-  } finally { await fixture.query('ROLLBACK'); fixture.release(); }
+  const offset = (await pool.query(`SELECT
+    (clock_timestamp()+interval '3 seconds'-scheduled_end_at)::text AS value
+    FROM hourly_rentals WHERE id=$1`, [rentalId])).rows[0].value;
+  await shiftDailyOrder(rentalId, offset);
   const original = await rentalRuntimeSnapshot(rentalId);
   const { rows: [aged] } = await pool.query(`SELECT starts_at < clock_timestamp()-interval '5 hours' AS long_running,
     scheduled_end_at > clock_timestamp() AS in_term FROM hourly_rentals WHERE id=$1`, [rentalId]);
@@ -437,11 +430,13 @@ async function shiftDailyOrder(rentalId, offset) {
       ends_at=ends_at+$2::interval WHERE rental_id=$1`, [rentalId,offset]);
     await fixture.query(`UPDATE rental_day_recognition_entries SET occurred_at=occurred_at+$2::interval
       WHERE rental_id=$1`, [rentalId,offset]);
-    await fixture.query('ALTER TABLE hourly_rentals ENABLE TRIGGER rental_day_terms_no_update');
     await fixture.query(`UPDATE wallet_transactions SET occurred_at=occurred_at+$2::interval
       WHERE rental_id=$1 AND kind='daily_prepay'`,[rentalId,offset]);
     await fixture.query(`UPDATE wallet_audit a SET occurred_at=t.occurred_at FROM wallet_transactions t
       WHERE a.transaction_id=t.id AND t.rental_id=$1 AND t.kind='daily_prepay'`,[rentalId]);
+    // Validate the complete shifted order before changing trigger definitions.
+    await fixture.query('SET CONSTRAINTS ALL IMMEDIATE');
+    await fixture.query('ALTER TABLE hourly_rentals ENABLE TRIGGER rental_day_terms_no_update');
     await fixture.query('ALTER TABLE wallet_transactions ENABLE TRIGGER wallet_transactions_immutable');
     await fixture.query('ALTER TABLE wallet_audit ENABLE TRIGGER wallet_audit_immutable');
     await fixture.query('ALTER TABLE rental_day_blocks ENABLE TRIGGER rental_day_blocks_immutable');

@@ -110,7 +110,14 @@ test('空目录仍以一个数据库快照返回 meta、本人非零余额和占
     'Idempotency-Key': randomUUID(), 'Content-Type': 'application/json',
   }, body: JSON.stringify({ targetUserId: student.id, amountMinor: '98765', reason: '市场快照测试' }) });
   assert.equal(grant.status, 201);
-  await pool.query('INSERT INTO student_gpu_usage(user_id,occupied_gpu) VALUES ($1,1)', [student.id]);
+  // 目录读取夹具显式注入缓存占用，独立验证空目录的单快照投影。
+  const usageFixture = await pool.connect();
+  try {
+    await usageFixture.query('BEGIN');
+    await usageFixture.query('SET LOCAL session_replication_role=replica');
+    await usageFixture.query('INSERT INTO student_gpu_usage(user_id,occupied_gpu) VALUES ($1,1)', [student.id]);
+    await usageFixture.query('COMMIT');
+  } finally { await usageFixture.query('ROLLBACK'); usageFixture.release(); }
   const restore = await catalogFixture();
   try {
     await pool.query('TRUNCATE server_capacity CASCADE');
