@@ -72,6 +72,7 @@ test('模拟监测五小时证据、越权、重领和结算幂等',async()=>{
  const instance=(await pool.query('SELECT data_state,retained_until FROM rental_instances WHERE id=(SELECT instance_id FROM hourly_rentals WHERE id=$1)',[id])).rows[0];
  assert.equal(instance.data_state,'retained');assert.equal(instance.retained_until.getTime()-row.ended_at.getTime(),15*86400000);
  assert.equal((await pool.query("SELECT count(*)::int AS n FROM rental_audit WHERE rental_id=$1 AND event='idle_reclaimed'",[id])).rows[0].n,1);
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM notice_events WHERE object_id=$1 AND kind='idle_reclaimed'",[id])).rows[0].n,1);
  assert.equal((await pool.query('SELECT amount_minor FROM rental_reservations WHERE rental_id=$1',[id])).rows[0].amount_minor,'0');
 });
 test('缺测、失效、活动和时间戳冲突清零，监测故障不改账务状态',async()=>{
@@ -240,3 +241,4 @@ test('日租和独立无卡只展示适用监测，不被空闲命令回收',asy
   }
  } finally { if(previous===undefined)delete process.env.ENABLE_INTERNAL_DAILY_RENTAL;else process.env.ENABLE_INTERNAL_DAILY_RENTAL=previous; }
 });
+

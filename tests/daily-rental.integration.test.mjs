@@ -550,6 +550,9 @@ test('退租恰逢第二日开始时退第二日及之后，Worker 重复也不�
 test('真实 Worker 到期结清已停用用户的全部日块，重复任务保持原截止和存储',async () => {
   const student=await createAccount('student',10000000);
   const order=await createDaily(student,3);
+  const reminder=(await pool.query("SELECT target_at FROM notice_events WHERE object_id=$1 AND kind='daily_expiring'",[order.id])).rows;
+  assert.equal(reminder.length,1);
+  assert.equal(reminder[0].target_at.getTime(),new Date(order.scheduledEndAt).getTime());
   await shiftDailyOrder(order.id,'-73 hours');
   const cutoff=(await call(path+'/'+order.id,student)).body.scheduledEndAt;
   const before=await settlementState(order.id);
@@ -560,6 +563,9 @@ test('真实 Worker 到期结清已停用用户的全部日块，重复任务保
   assert.equal((await runRentalWorkerOnce(workerConnectionString)).find(row=>row.id===order.id)?.status,'ended');
   assert.equal((await runRentalWorkerOnce(workerConnectionString)).some(row=>row.id===order.id),false);
   const ended=await settlementState(order.id);
+  const notices=(await pool.query("SELECT target_at FROM notice_events WHERE object_id=$1 AND kind='daily_ended'",[order.id])).rows;
+  assert.equal(notices.length,1);
+  assert.equal(notices[0].target_at.getTime(),new Date(cutoff).getTime());
   assert.deepEqual(ended,{
     ...before,status:'ended',end_reason:'expired',ended_at:new Date(cutoff),posted_minor:order.prepaidMinor,
     run_state:'stopped',data_state:'retained',retained_until:new Date(Date.parse(cutoff)+360*3600000),
