@@ -203,6 +203,9 @@ test('短额余额结束在保障边界最终舍入一次，钱包非负',async(
   const {runRentalWorkerOnce}=await import('../apps/api/dist/worker/rental-worker.js');
   await runRentalWorkerOnce(workerConnectionString);
   const final=await assertEnded(id,'balance_insufficient');
+  const notice=(await pool.query("SELECT target_at FROM notice_events WHERE object_id=$1 AND kind='balance_insufficient'",[id])).rows;
+  assert.equal(notice.length,1);
+  assert.equal(notice[0].target_at.getTime(),initial.paid_through.getTime());
   assert.equal(final.ended_at.getTime(),initial.paid_through.getTime());
   assert.equal(BigInt(final.posted_minor),2n);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM rental_audit WHERE rental_id=$1 AND event='end'",[id])).rows[0].n,1);

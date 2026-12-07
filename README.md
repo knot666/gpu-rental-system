@@ -30,7 +30,22 @@ CREATE ROLE gridline_retention_service LOGIN PASSWORD '<独立随机密码>';
 GRANT gridline_retention_worker TO gridline_retention_service;
 ```
 
-本阶段的 `cleaned` 是实例不可再恢复且释放平台存储配额，不代表实际物理擦除。提醒仅通过站内列表投递；邮箱和 Epic 8.2 统一通知中心尚未接入。真实 PostgreSQL 与 Chrome 的隔离验证见 `tests/retention-cleanup.integration.test.mjs`、`tests/browser.retention-cleanup.test.mjs`；测试账号、失败注入和测试库不得用于生产。
+本阶段的 `cleaned` 是实例不可再恢复且释放平台存储配额，不代表实际物理擦除。Story 8.2 将提醒汇入统一站内通知中心，由独立通知 Worker 投递。真实 PostgreSQL 与 Chrome 的隔离验证见 `tests/retention-cleanup.integration.test.mjs`、`tests/browser.retention-cleanup.test.mjs`；测试账号、失败注入和测试库不得用于生产。
+
+### 统一站内通知 Worker（Story 8.2）
+
+迁移至 `027_unified_notices.sql` 后，创建独立登录账号并授予 `gridline_notice_worker`。把连接串配置到 `NOTICE_WORKER_DATABASE_URL`，构建 API 后运行 `npm run worker:notice`。`NOTICE_WORKER_POLL_MS` 范围为 1000–30000 毫秒，默认 3000。进程应由服务管理器维护并自动重启。
+
+```sql
+CREATE ROLE gridline_notice_service LOGIN PASSWORD '<独立随机密码>';
+GRANT gridline_notice_worker TO gridline_notice_service;
+```
+
+通知来源与业务写入同事务进入外发箱。Worker 用 30 秒租约及尝试号投递到站内列表，失败或租约超时可重领，重复完成保持单条可见通知。管理员通知中心可查失败、超时及恢复后的历史。业务截止时刻保持原值。数据库不可用期间，进程错误写到标准错误输出，需由运行环境持续采集。
+
+学生和管理员从顶栏或侧栏进入各自通知中心。列表按投递时间和 ID 稳定分页，点击“加载更早通知”可查看超过 100 条的历史。已读和目标操作按当前账号、归属及对象状态复核。管理员查看异常元数据和当前处理状态，学生可打开本人实例、服务器或配额页面。时间按 Asia/Shanghai 显示到秒。
+
+保留 Worker 继续负责生成 72/24 小时提醒和清理任务，租借及监测 Worker 继续产生相应业务事件，通知 Worker 负责最终站内投递。升级迁移补入已有价格、配额、保留提醒、活跃日租到期提醒及未解决管理员异常。Story 9.3 紧急结束来源由该故事接入 `notice_enqueue`。验证见 `tests/notice.integration.test.mjs` 和 `tests/browser.notice.test.mjs`。
 
 ### 个人镜像计费 Worker（Story 7.3 内部验收）
 

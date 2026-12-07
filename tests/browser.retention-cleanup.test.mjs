@@ -56,6 +56,7 @@ before(async()=>{dbName=`gridline_retention_browser_${randomBytes(6).toString('h
  user=await seed();admin=await seed('admin');fixture=await retained();await pool.query('SELECT retention_scan(100)');
  const notice=(await pool.query('SELECT * FROM retention_claim_notices(100)')).rows[0];
  await pool.query('SELECT retention_finish_notice($1,$2,true,NULL)',[notice.notice_id,notice.attempt]);
+ await deliverUnified();
  const {start}=await import('../apps/api/dist/main.js');app=await start(apiPort);
  vite=await createViteServer({configFile:false,root:resolve('apps/web'),plugins:[(await import('@vitejs/plugin-react')).default()],
   server:{host:'127.0.0.1',port:webPort,strictPort:true,proxy:{'/api':`http://127.0.0.1:${apiPort}`}},logLevel:'error'});await vite.listen();
@@ -65,6 +66,11 @@ before(async()=>{dbName=`gridline_retention_browser_${randomBytes(6).toString('h
 after(async()=>{await browser?.close();await vite?.close();await app?.close();await pool?.end();
  if(maintenance){if(dbName)await maintenance.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);if(role)await maintenance.query(`DROP ROLE IF EXISTS ${role}`);await maintenance.end()}});
 
+async function deliverUnified() {
+ const claims=(await pool.query('SELECT * FROM notice_claim(100)')).rows;
+ for(const row of claims) await pool.query('SELECT notice_finish($1,$2,true,NULL)',[row.event_id,row.attempt]);
+}
+
 test('reminder opens the retained instance; cancel leaves it, confirm cleans it',{timeout:90000},async()=>{
  const context=await browser.newContext({viewport:{width:1280,height:800},locale:'zh-CN',timezoneId:'America/Los_Angeles'});
  const page=await context.newPage(),proto=await context.newPage();
@@ -72,7 +78,7 @@ test('reminder opens the retained instance; cancel leaves it, confirm cleans it'
   await page.goto(origin+'/login');await page.getByLabel('电子邮箱').fill(user.email);await page.getByLabel('密码').fill(password);
   await page.getByRole('button',{name:'登录',exact:true}).click();
   await page.getByRole('heading',{name:'学生工作区'}).waitFor();
-  await page.goto(origin+'/student/notifications');await page.getByText('72 小时提醒').waitFor();
+  await page.goto(origin+'/student/notifications');await page.getByText('72 小时提醒').first().waitFor();
   await proto.goto(pathToFileURL(prototype).href);await proto.locator('[data-go="notifications"]').first().click();
   await pair(page,proto,'notifications','light');await pair(page,proto,'notifications','dark');
   await page.getByRole('button',{name:'查看并操作'}).click();
@@ -122,28 +128,22 @@ test('lost delete response is recovered with the original key after refresh',{ti
  }finally{await context.close()}
 });
 
-test('one failed notice source does not hide the other and can retry',{timeout:90000},async()=>{
+test('unified inbox combines price and retention sources and retries a transport failure',{timeout:90000},async()=>{
  const priceId=(await pool.query("SELECT id FROM catalog_price_versions WHERE server_id='s03' LIMIT 1")).rows[0].id;
  await pool.query(`INSERT INTO catalog_notices(id,server_id,user_id,price_version_id,title,content,effective_at,created_at)
   VALUES($1,'s03',$2,$3,'测试价格提醒','价格变更示例',clock_timestamp()+interval '2 days',clock_timestamp())`,
   [randomUUID(),user.id,priceId]);
+ await deliverUnified();
  const context=await browser.newContext();const page=await context.newPage();
  try{
   await page.goto(origin+'/login');await page.getByLabel('电子邮箱').fill(user.email);await page.getByLabel('密码').fill(password);
   await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByRole('heading',{name:'学生工作区'}).waitFor();
-  const retentionPattern='**/api/v1/student/rentals/retention-notices';
-  await page.route(retentionPattern,route=>route.abort('failed'));
-  await page.goto(origin+'/student/notifications');
-  await page.getByText('测试价格提醒').waitFor();
-  await page.getByText('保留提醒暂时无法加载').waitFor();
-  await page.unroute(retentionPattern);await page.getByRole('button',{name:'重试保留提醒'}).click();
-  await page.getByText('72 小时提醒').waitFor();
-  const pricePattern='**/api/v1/student/notices';
-  await page.route(pricePattern,route=>route.abort('failed'));await page.reload();
-  await page.getByText('72 小时提醒').waitFor();
-  await page.getByText('价格通知暂时无法加载').waitFor();
-  await page.unroute(pricePattern);await page.getByRole('button',{name:'重试价格通知'}).click();
-  await page.getByText('测试价格提醒').waitFor();
+  const pattern='**/api/v1/student/notification-center';
+  await page.route(pattern,route=>route.abort('failed'));
+  await page.goto(origin+'/student/notifications');await page.getByRole('alert').waitFor();
+  await page.unroute(pattern);await page.getByRole('button',{name:'重试',exact:true}).click();
+  await page.getByText('测试价格提醒',{exact:false}).waitFor();
+  await page.getByText('72 小时提醒').first().waitFor();
  }finally{await context.close()}
 });
 
@@ -173,6 +173,7 @@ test('an old instance beyond the 100-order list opens from its reminder',{timeou
  const noticeId=(await pool.query('SELECT id FROM retention_notices WHERE instance_id=$1',[target.instanceId])).rows[0].id;
  const claim=(await pool.query('SELECT * FROM retention_claim_notices(100)')).rows.find(row=>row.notice_id===noticeId);
  assert.ok(claim);await pool.query('SELECT retention_finish_notice($1,$2,true,NULL)',[noticeId,claim.attempt]);
+ await deliverUnified();await deliverUnified();
  const context=await browser.newContext();const page=await context.newPage();
  try{
   await page.goto(origin+'/login');await page.getByLabel('电子邮箱').fill(user.email);await page.getByLabel('密码').fill(password);
@@ -182,7 +183,10 @@ test('an old instance beyond the 100-order list opens from its reminder',{timeou
   const exact=await page.evaluate(async id=>await(await fetch(`/api/v1/student/rentals/instance/${id}`)).json(),target.instanceId);
   assert.equal(exact.instanceId,target.instanceId);
   await page.goto(origin+'/student/notifications');
-  await page.locator('.price-notice-row').filter({hasText:target.instanceId.slice(0,8)}).getByRole('button',{name:'查看并操作'}).click();
+  await page.locator('.price-notice-row').first().waitFor();
+  const targetRow=page.locator('.price-notice-row').filter({hasText:target.instanceId});
+  if(await targetRow.count()===0)await page.getByRole('button',{name:'加载更早通知',exact:true}).click();
+  await targetRow.getByRole('button',{name:'查看并操作'}).click();
   await page.getByRole('button',{name:'删除保留数据'}).waitFor();
   assert.equal(new URL(page.url()).pathname,`/student/instances/${target.instanceId}`);
  }finally{await context.close()}

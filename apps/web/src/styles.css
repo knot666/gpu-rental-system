@@ -338,3 +338,6 @@ body { font-size: .875rem; }
 .v3-monitor-chart .chart-labels{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:10px}
 .v3-monitor-table{min-width:650px}
 .v3-monitor-table caption{text-align:left;color:var(--muted);font-size:11px;padding:8px 0}
+
+.notice-actions{display:flex;flex-direction:column;gap:10px;flex-shrink:0}.price-notice-row>div:first-child{min-width:0;overflow-wrap:anywhere}
+.notice-center-admin .price-notice-row{border:1px solid var(--line);margin:0 0 10px;padding:16px}.notice-center-admin .price-notice-row:last-child{margin-bottom:0}
