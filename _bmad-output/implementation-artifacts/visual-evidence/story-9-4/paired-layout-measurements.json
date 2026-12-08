@@ -1,0 +1,250 @@
+[
+  {
+    "view": "admin",
+    "viewport": "1280x800",
+    "theme": "light",
+    "actual": {
+      "pageOverflow": false,
+      "h1Left": 281,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 4,
+      "cardWidths": [
+        237,
+        237,
+        237,
+        237
+      ]
+    },
+    "v4": {
+      "pageOverflow": false,
+      "h1Left": 281,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 4,
+      "cardWidths": [
+        237,
+        237,
+        237,
+        237
+      ]
+    }
+  },
+  {
+    "view": "admin",
+    "viewport": "1280x800",
+    "theme": "dark",
+    "actual": {
+      "pageOverflow": false,
+      "h1Left": 281,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 4,
+      "cardWidths": [
+        237,
+        237,
+        237,
+        237
+      ]
+    },
+    "v4": {
+      "pageOverflow": false,
+      "h1Left": 281,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 4,
+      "cardWidths": [
+        237,
+        237,
+        237,
+        237
+      ]
+    }
+  },
+  {
+    "view": "admin",
+    "viewport": "655x800",
+    "theme": "light",
+    "actual": {
+      "pageOverflow": false,
+      "h1Left": 26,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 2,
+      "cardWidths": [
+        301,
+        301,
+        301,
+        301
+      ]
+    },
+    "v4": {
+      "pageOverflow": false,
+      "h1Left": 26,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 2,
+      "cardWidths": [
+        301,
+        301,
+        301,
+        301
+      ]
+    }
+  },
+  {
+    "view": "admin",
+    "viewport": "655x800",
+    "theme": "dark",
+    "actual": {
+      "pageOverflow": false,
+      "h1Left": 26,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 2,
+      "cardWidths": [
+        301,
+        301,
+        301,
+        301
+      ]
+    },
+    "v4": {
+      "pageOverflow": false,
+      "h1Left": 26,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 2,
+      "cardWidths": [
+        301,
+        301,
+        301,
+        301
+      ]
+    }
+  },
+  {
+    "view": "analytics",
+    "viewport": "1280x800",
+    "theme": "light",
+    "actual": {
+      "pageOverflow": false,
+      "h1Left": 281,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 4,
+      "cardWidths": [
+        237,
+        237,
+        237,
+        237
+      ]
+    },
+    "v4": {
+      "pageOverflow": false,
+      "h1Left": 281,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 4,
+      "cardWidths": [
+        237,
+        237,
+        237,
+        237
+      ]
+    }
+  },
+  {
+    "view": "analytics",
+    "viewport": "1280x800",
+    "theme": "dark",
+    "actual": {
+      "pageOverflow": false,
+      "h1Left": 281,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 4,
+      "cardWidths": [
+        237,
+        237,
+        237,
+        237
+      ]
+    },
+    "v4": {
+      "pageOverflow": false,
+      "h1Left": 281,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 4,
+      "cardWidths": [
+        237,
+        237,
+        237,
+        237
+      ]
+    }
+  },
+  {
+    "view": "analytics",
+    "viewport": "655x800",
+    "theme": "light",
+    "actual": {
+      "pageOverflow": false,
+      "h1Left": 26,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 2,
+      "cardWidths": [
+        301,
+        301,
+        301,
+        301
+      ]
+    },
+    "v4": {
+      "pageOverflow": false,
+      "h1Left": 26,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 2,
+      "cardWidths": [
+        301,
+        301,
+        301,
+        301
+      ]
+    }
+  },
+  {
+    "view": "analytics",
+    "viewport": "655x800",
+    "theme": "dark",
+    "actual": {
+      "pageOverflow": false,
+      "h1Left": 26,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 2,
+      "cardWidths": [
+        301,
+        301,
+        301,
+        301
+      ]
+    },
+    "v4": {
+      "pageOverflow": false,
+      "h1Left": 26,
+      "h1Top": 91,
+      "stats": 4,
+      "columns": 2,
+      "cardWidths": [
+        301,
+        301,
+        301,
+        301
+      ]
+    }
+  }
+]
