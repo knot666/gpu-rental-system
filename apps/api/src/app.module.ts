@@ -1,5 +1,6 @@
 import { ReconciliationController } from './operations/reconciliation.controller';
 import { EmergencyController } from './operations/emergency.controller';
+import { AnalyticsController } from './operations/analytics.controller';
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { AuthController } from './auth/auth.controller';
@@ -26,7 +27,7 @@ import { AdminNoticeController, StudentNoticeController } from './notice/notice.
 import { NoticeService } from './notice/notice.service';
 
 @Module({
-  controllers: [EmergencyController, ReconciliationController, AuthController, WalletController, CatalogController, CatalogAdminController, CatalogPriceNoticeController, QuotaController, QuotaAdminController, RentalController, RentalIncidentController, StudentTemplateController, AdminTemplateController, ImageController, ImageQuotaController, MonitorController, MonitorAlertController, StudentNoticeController, AdminNoticeController],
+  controllers: [AnalyticsController, EmergencyController, ReconciliationController, AuthController, WalletController, CatalogController, CatalogAdminController, CatalogPriceNoticeController, QuotaController, QuotaAdminController, RentalController, RentalIncidentController, StudentTemplateController, AdminTemplateController, ImageController, ImageQuotaController, MonitorController, MonitorAlertController, StudentNoticeController, AdminNoticeController],
   providers: [DbService, AuthService, WalletService, CatalogService, CatalogAdminService, QuotaService, RentalService, TemplateService, ImageService, MonitorService, NoticeService, { provide: APP_GUARD, useClass: SessionGuard }, { provide: APP_GUARD, useClass: CsrfGuard }],
 })
 export class AppModule {}

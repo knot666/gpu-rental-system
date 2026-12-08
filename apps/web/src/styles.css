@@ -341,3 +341,6 @@ body { font-size: .875rem; }
 
 .notice-actions{display:flex;flex-direction:column;gap:10px;flex-shrink:0}.price-notice-row>div:first-child{min-width:0;overflow-wrap:anywhere}
 .notice-center-admin .price-notice-row{border:1px solid var(--line);margin:0 0 10px;padding:16px}.notice-center-admin .price-notice-row:last-child{margin-bottom:0}
+
+.analytics-filters{align-items:end;margin-bottom:14px}.analytics-filters>div{min-width:0}.analytics-filters select{width:100%;max-width:100%}.analytics-coverage{margin-bottom:14px}.analytics-coverage time{white-space:nowrap}.analytics-chart-data{margin:8px 0;color:var(--muted);font-size:.75rem}.analytics-chart-data summary{cursor:pointer}.analytics-pagination{margin:14px 0 0}.analytics-identifiers code{font-size:.75rem}
+@media(max-width:655px){.analytics-filters>div{flex:1 1 142px}.analytics-filters .field{width:100%}}

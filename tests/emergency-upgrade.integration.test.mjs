@@ -74,6 +74,16 @@ async function summary() {
   }
 }
 
+async function migrateStep(version) {
+  const directory = join(repository, 'db', 'migrations');
+  const migration = (await readdir(directory)).find(name => name.startsWith(String(version).padStart(3, '0') + '_'));
+  assert.ok(migration, `Migration ${version} must exist`);
+  await copyFile(join(directory, migration), join(temporary, 'db', 'migrations', migration));
+  execFileSync(process.execPath, [join(repository, 'scripts', 'migrate.mjs')],
+    { cwd: temporary, env: { ...process.env, MIGRATION_DATABASE_URL: connectionString }, stdio: 'pipe' });
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM schema_migrations')).rows[0].count, version);
+}
+
 before(async () => {
   temporary = await mkdtemp(join(tmpdir(), 'gridline-emergency-upgrade-'));
   process.env.OPERATIONAL_AUDIT_DIR = join(temporary, 'audit');
@@ -158,12 +168,7 @@ test('029 真实日租退款、恢复、清理及镜像历史升级 030 后摘�
   await pool.query('SELECT image_bill($1)', [student.id]);
   assert.ok((await pool.query("SELECT 1 FROM wallet_transactions WHERE kind='image_charge' AND amount_minor>0")).rowCount > 0);
   const before = await summary();
-  const nextMigration = (await readdir(join(repository, 'db', 'migrations'))).find(name => name.startsWith('030_'));
-  assert.ok(nextMigration, 'Story 9.3 migration 030 must exist');
-  await copyFile(join(repository, 'db', 'migrations', nextMigration), join(temporary, 'db', 'migrations', nextMigration));
-  execFileSync(process.execPath, [join(repository, 'scripts', 'migrate.mjs')],
-    { cwd: temporary, env: { ...process.env, MIGRATION_DATABASE_URL: connectionString }, stdio: 'pipe' });
-  assert.equal((await pool.query('SELECT count(*)::int AS count FROM schema_migrations')).rows[0].count, 30);
+  await migrateStep(30);
   const afterUpgrade = await summary();
   const previousTables = new Set(before.map(row => row.table));
   assert.deepEqual(afterUpgrade.filter(row => previousTables.has(row.table)), before);
@@ -214,6 +219,38 @@ test('029 真实日租退款、恢复、清理及镜像历史升级 030 后摘�
     historicalRentals: before.find(row => row.table === 'hourly_rentals').rows,
     historicalWalletTransactions: before.find(row => row.table === 'wallet_transactions').rows,
     findings: 0, imageWorker: worked } }));
+});
+
+test('030 历史订单、交易与紧急审计升级 031 后保持原样且可由运营统计复算', async () => {
+  assert.equal((await pool.query('SELECT count(*)::int AS count FROM schema_migrations')).rows[0].count, 30);
+  const before = await summary();
+  const oldTables = new Set(before.map(row => row.table));
+  assert.ok(before.some(row => row.table === 'rental_emergency_actions' && row.rows === '1'));
+  await migrateStep(31);
+  assert.deepEqual((await summary()).filter(row => oldTables.has(row.table)), before);
+  assert.deepEqual((await pool.query('SELECT * FROM reconciliation_findings()')).rows, []);
+  const analytics = await call('/admin/analytics', admin);
+  assert.equal(analytics.status, 200, JSON.stringify(analytics.body));
+  assert.equal((await call('/admin/analytics', student)).status, 403);
+  const expected = (await pool.query(`SELECT
+    (SELECT count(*) FROM hourly_rentals)::text AS "rentalCount",
+    (SELECT count(*) FROM hourly_rentals WHERE status='ended' AND end_reason<>'emergency')::text AS "normalEnds",
+    (SELECT count(*) FROM rental_emergency_actions)::text AS "emergencyEnds",
+    ((SELECT coalesce(sum(amount_minor),0) FROM wallet_transactions WHERE kind IN ('rental_charge','image_charge'))
+      +(SELECT coalesce(sum(amount_minor),0) FROM rental_day_recognition_entries WHERE account='revenue')
+      -(SELECT coalesce(sum(revenue_refund_minor),0) FROM rental_emergency_actions))::text AS "revenueMinor",
+    (SELECT -sum(e.amount_minor) FROM wallet_entries e JOIN wallet_transactions t ON t.id=e.transaction_id
+      WHERE e.side='wallet' AND t.kind IN ('rental_charge','image_charge','daily_prepay','daily_refund'))::text AS "netSpendMinor"`)).rows[0];
+  for (const [key, value] of Object.entries(expected)) {
+    assert.equal(String(analytics.body.summary[key]), value, key);
+  }
+  const businessTables = new Set(['hourly_rentals', 'rental_allocations', 'rental_emergency_actions',
+    'wallet_accounts', 'wallet_transactions', 'wallet_entries', 'rental_day_recognition_entries']);
+  assert.deepEqual((await summary()).filter(row => businessTables.has(row.table)),
+    before.filter(row => businessTables.has(row.table)));
+  console.log(JSON.stringify({ upgradeVerification: { from: 30, to: 31, preservedTables: oldTables.size,
+    historicalRentals: before.find(row => row.table === 'hourly_rentals').rows,
+    historicalWalletTransactions: before.find(row => row.table === 'wallet_transactions').rows, findings: 0 } }));
 });
 
 after(async () => {

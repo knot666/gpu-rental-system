@@ -4,6 +4,7 @@ import { setTimeout } from 'node:timers/promises';
 import type { Identity } from '@gridline/contracts';
 import { AuthError, AuthService } from '../auth/auth.service';
 import { DbService } from '../db/db.service';
+import { reportTime, reportInstant } from '../db/report-time';
 
 type Kind = 'initial_grant' | 'reversal' | 'rental_charge' | 'daily_prepay' | 'daily_refund' | 'image_charge';
 interface Posted { id: string; kind: Kind; targetUserId: string; amountMinor: string; balanceBeforeMinor: string; balanceAfterMinor: string; occurredAt: Date; reason: string; actorUserId: string; originalTransactionId: string | null }
@@ -30,22 +31,6 @@ function billingOrderId(value: string): boolean {
   if (!value.toLowerCase().startsWith('image-')) return true;
   return BigInt(value.slice(6)) <= 9223372036854775807n;
 }
-function billingTime(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?(?:Z|[+-](\d{2}):(\d{2}))$/.exec(value);
-  if (!parts || !Number.isFinite(Date.parse(value))) return false;
-  const year = Number(parts[1]), month = Number(parts[2]), day = Number(parts[3]);
-  const leap = year % 400 === 0 || (year % 4 === 0 && year % 100 !== 0);
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return year >= 1 && month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1] &&
-    Number(parts[4]) < 24 && Number(parts[5]) < 60 && Number(parts[6]) < 60 &&
-    (parts[7] === undefined || (Number(parts[7]) <= 14 && Number(parts[8]) < 60 && (parts[7] !== '14' || parts[8] === '00')));
-}
-function billingInstant(value: string): bigint {
-  const fraction = /\.(\d+)/.exec(value)?.[1] ?? '';
-  return BigInt(Date.parse(value)) * 1000n + BigInt(fraction.padEnd(6, '0').slice(3));
-}
-
 @Injectable()
 export class WalletService {
   constructor(private readonly db: DbService, private readonly auth: AuthService) {}
@@ -57,9 +42,9 @@ export class WalletService {
     if (mode !== undefined && (typeof mode !== 'string' || !['hour', 'day', 'none', 'image'].includes(mode))) throw billingInvalid();
     if (status !== undefined && (typeof status !== 'string' || !['active', 'ended', 'billing_pending', 'settled', 'frozen'].includes(status))) throw billingInvalid();
     for (const date of [from, to]) {
-      if (date !== undefined && !billingTime(date)) throw billingInvalid();
+      if (date !== undefined && !reportTime(date)) throw billingInvalid();
     }
-    if (typeof from === 'string' && typeof to === 'string' && billingInstant(from) >= billingInstant(to)) throw billingInvalid();
+    if (typeof from === 'string' && typeof to === 'string' && reportInstant(from) >= reportInstant(to)) throw billingInvalid();
     let before: [string, string] | null = null;
     if (cursor !== undefined) {
       try {
@@ -67,7 +52,7 @@ export class WalletService {
         const parsed: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString());
         if (!Array.isArray(parsed) || parsed.length !== 2 || typeof parsed[0] !== 'string' ||
           !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(parsed[0]) ||
-          !billingTime(parsed[0]) || typeof parsed[1] !== 'string' || !billingOrderId(parsed[1])) throw billingInvalid();
+          !reportTime(parsed[0]) || typeof parsed[1] !== 'string' || !billingOrderId(parsed[1])) throw billingInvalid();
         before = [parsed[0], parsed[1].toLowerCase()];
       } catch { throw billingInvalid(); }
     }
