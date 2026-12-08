@@ -153,8 +153,10 @@ test('028 真实日租、恢复、清理和镜像历史升级 029 后摘要不�
   await pool.query('SELECT image_bill($1)', [student.id]);
   assert.ok((await pool.query("SELECT 1 FROM wallet_transactions WHERE kind='image_charge' AND amount_minor>0")).rowCount > 0);
   const before = await summary();
+  await copyFile(join(repository, 'db', 'migrations', '029_reconciliation.sql'),
+    join(temporary, 'db', 'migrations', '029_reconciliation.sql'));
   execFileSync(process.execPath, [join(repository, 'scripts', 'migrate.mjs')],
-    { cwd: repository, env: { ...process.env, MIGRATION_DATABASE_URL: connectionString }, stdio: 'pipe' });
+    { cwd: temporary, env: { ...process.env, MIGRATION_DATABASE_URL: connectionString }, stdio: 'pipe' });
   assert.equal((await pool.query('SELECT count(*)::int AS count FROM schema_migrations')).rows[0].count, 29);
   const afterUpgrade = await summary();
   const previousTables = new Set(before.map(row => row.table));
