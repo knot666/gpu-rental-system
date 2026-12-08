@@ -23,6 +23,8 @@ type Detail = Order & {
   endReason?: string | null; initialPriceVersionId?: string; gpu?: number; cpu?: number; memoryGiB?: number; storageGiB?: number;
   refundedMinor?: string; reservedMinor?: string; exactMinor?: string; rounding: string;
   compensationMinor?: string; netChargedMinor?: string;
+  emergency?: { reason: string; category: string; revenueRefundMinor: string; futureRefundMinor: string;
+    refundBreakdown: { dailyPrice?: string; remainingSeconds?: string; currentRefundMinor?: string; futureRefundMinor?: string } };
   usedGiB?: number; rateMinorPerGiBHour?: string; seconds?: string; carryBeforeMinor?: string;
   carryAfterMinor?: string; waivedMinor?: string; exactPeriodMinor?: string; policyEffectiveAt?: string;
   priceSegments?: Segment[]; dayBlocks?: Block[]; transactions: Transaction[];
@@ -150,6 +152,13 @@ export function BillingOrders({ selectedId, onSelect }: { selectedId: string | n
           <p>累计精确费用 {detail.exactMinor} 分。</p>
         </>}
         <p>{detail.rounding}</p>
+        {detail.emergency && <section aria-label="紧急结束结算证据"><h3>紧急结束结算</h3>
+          <p>{detail.emergency.reason}</p>
+          {detail.mode === 'day' && <><p>冻结日价 {detail.emergency.refundBreakdown.dailyPrice} 币 × 100 ×
+            剩余 {detail.emergency.refundBreakdown.remainingSeconds} 秒 ÷ 86400，HALF_UP 一次得到当前块退款 {detail.emergency.refundBreakdown.currentRefundMinor} 分。
+            未来完整块退款 {detail.emergency.futureRefundMinor} 分。</p>
+            <p>原收入认列保留，追加收入冲减 {detail.emergency.revenueRefundMinor} 分。</p></>}
+        </section>}
         {detail.status === 'billing_pending' && <p className="notice warn" role="status">账务待核，已核算时间之后的费用等待确认。</p>}
         {!!detail.priceSegments?.length && <><h3>历史价格段</h3>{detail.priceSegments.map(segment => <div key={`${segment.priceVersionId}-${segment.startsAt}`}>
           <h4>价格版本 {segment.priceVersionId}</h4>

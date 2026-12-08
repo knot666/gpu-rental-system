@@ -26,7 +26,7 @@
     "lint": "eslint apps packages tests scripts",
     "typecheck": "npm run build -w @gridline/contracts && npm run typecheck -w @gridline/api && npm run typecheck -w @gridline/web",
     "test": "npm run build -w @gridline/contracts && npm run build -w @gridline/api && node --test --test-concurrency=1 tests/*.integration.test.mjs",
-    "test:browser": "npm run build && node --test --test-concurrency=1 tests/browser.auth.test.mjs tests/browser.wallet.test.mjs tests/browser.catalog.test.mjs tests/browser.catalog-admin.test.mjs tests/browser.quota.test.mjs tests/browser.rental.test.mjs tests/browser.daily-rental.test.mjs tests/browser.cardless-end.test.mjs tests/browser.retention.test.mjs tests/browser.restore.test.mjs tests/browser.retention-cleanup.test.mjs tests/browser.notice.test.mjs tests/browser.template-versions.test.mjs tests/browser.image.test.mjs tests/components.accessibility.test.mjs",
+    "test:browser": "npm run build && node --test --test-concurrency=1 tests/browser.auth.test.mjs tests/browser.wallet.test.mjs tests/browser.catalog.test.mjs tests/browser.catalog-admin.test.mjs tests/browser.quota.test.mjs tests/browser.rental.test.mjs tests/browser.daily-rental.test.mjs tests/browser.cardless-end.test.mjs tests/browser.retention.test.mjs tests/browser.restore.test.mjs tests/browser.retention-cleanup.test.mjs tests/browser.notice.test.mjs tests/browser.template-versions.test.mjs tests/browser.image.test.mjs tests/browser.emergency.test.mjs tests/components.accessibility.test.mjs",
     "build": "npm run build -w @gridline/contracts && npm run build -w @gridline/api && npm run build -w @gridline/web"
   },
   "devDependencies": {
