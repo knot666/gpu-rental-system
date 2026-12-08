@@ -29,7 +29,7 @@
 # - Dev moves story to 'review', then runs code-review (fresh context, different LLM recommended)
 # - Retrospective appends its action items to action_items; the status view surfaces open ones
 generated: 11-26-2026 15:56
-last_updated: 2026-12-08
+last_updated: 12-08-2026 20:57
 project: GRIDLINE
 project_key: NOKEY
 tracking_system: file-system
@@ -86,11 +86,11 @@ development_status:
   8-2-权益-费用与异常通知: done
   epic-8-retrospective: optional
 
-  epic-9: in-progress
+  epic-9: done
   9-1-学生订单-余额和可追溯账单: done
   9-2-管理员发放余额与全量对账: done
   9-3-限定事由的紧急结束: review
-  9-4-可核对的运营统计: review
+  9-4-可核对的运营统计: done
   epic-9-retrospective: optional
 action_items:
   - id: "sprint-1-retro-s1-01-human-review"

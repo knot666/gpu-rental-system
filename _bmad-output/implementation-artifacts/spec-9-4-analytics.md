@@ -2,7 +2,7 @@
 title: 'Story 9.4 可核对的运营统计'
 type: feature
 created: '2026-12-08'
-status: review
+status: done
 route: dispatch
 story_key: 9-4-可核对的运营统计
 baseline_commit: 54c42eaef5981fe6bc85028042f883fbf8899281
@@ -50,7 +50,7 @@ context:
 - [x] `apps/web/src/analytics.tsx` 与主导航接入 V4 运营概览与报表。
 - [x] `tests/analytics-independent.integration.test.mjs` 验证隔离数据库中真实报表、校验、权限和只读。
 - [x] 汇总独立账务及容量复算、V4 对比和升级证据。
-- [ ] 核对整套回归结果，归档最终验收并合并。
+- [x] 核对整套回归及最终定向复验，归档独立验收结果。
 
 Given 管理员查询有效时间及服务器/型号，When 打开运营统计，Then 订单、容量、费用、结束原因和用户消费可据事件独立核算。
 
@@ -75,3 +75,4 @@ Given 数据缺失、输入错误或无权限，When 查询，Then 返回有区�
 - 构建、lint、类型检查通过。独立真实 PG18 测试 5/5，无失败或跳过。
 - Chrome 5/5。两个页面共八组 1280×800、655×800 浅深主题对比。 [V4 对照](story-9-4-ui-verification.md)
 - Windows 真实备份恢复和历史迁移 7/7。030→031 保持 78 张既有表的摘要，按原表复算报表。
+- Linux 全量 200/202。两项分别在修正后的报表定向复验和 API 信号定向复验中通过。全项目 Chrome 中 8 项既有基线失败和正式开放边界详见 [最终验收](story-9-4-acceptance.md)。
