@@ -2,7 +2,7 @@
 title: 'Story 9.3 限定事由的紧急结束'
 type: feature
 created: '2026-12-07'
-status: review
+status: done
 route: dispatch
 story_key: 9-3-限定事由的紧急结束
 baseline_commit: afd9f368dd548109226d2dce62a4d4dccdea6e5b
@@ -44,7 +44,7 @@ context:
 
 ## Code Map
 
-- `db/migrations/018_cardless_purchase.sql` 的 rental_advance_step 复用小时/无卡结算。
+- 小时与无卡处置复用 `rental_cost_units`、既有资金预留与账本结构，完成按秒累计和终结舍入。
 - `017_daily_rental_end.sql` 的日租认列、结束和退款约束需要兼容追加紧急退款证据。
 - `027_unified_notices.sql` 的 notice_enqueue 与 notice_rental_source 提供事务通知。
 - `029_reconciliation.sql` 提供共享 gate、冻结、资金核对及账单补偿投影。
@@ -58,9 +58,9 @@ context:
 - [x] `apps/web/src/emergency.tsx` 与主导航实现 V4 元数据、确认与回执。
 - [x] 账单与对账兼容紧急退款，保留普通结束约束和既有历史。
 - [x] 隔离 PG18 定向测试与 029→030 升级验证。
-- [ ] Linux 完整回归。
+- [x] Linux 完整回归。
 - [x] 独立 Chrome/V4 证据和代码复核。
-- [ ] 最终验收记录和主分支合并。
+- [x] 独立验收通过，归档验收记录和实际测试证据。
 
 Given 有效授权与三类事由，When 执行紧急结束，Then 同事务结算、保留、通知和审计。
 
@@ -87,3 +87,4 @@ Given 任何拒绝或竞争失败，When 查询旧订单及账务，Then 无重�
 - 独立验收在 Windows 隔离 PG18 和 Chrome 运行 13/13，无失败、无跳过。包含真实浏览器 3 项及数据库边界、权限与竞态 10 项。主任务也单独复验了历史价格和恢复豁免用例，1/1 通过。
 - V4 四组截图覆盖 1280×800、655×800 的浅深主题，详见 [独立浏览器复核](story-9-3-ui-verification.md)。
 - 主任务在最终 030 上执行 029→030 升级和真实备份恢复，共 6/6。升级保持 76 张旧表摘要一致，旧日租经新接口结束后资金、保留及通知可核对。
+- Linux 运行全部非备份集成测试 196/196，零失败、零跳过。备份测试在 Windows 执行。详见 [最终验收记录](story-9-3-acceptance.md)。
