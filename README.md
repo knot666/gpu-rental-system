@@ -93,7 +93,7 @@ npm run dev:web
 | Git 作者 | 已归档贡献示例 |
 | --- | --- |
 | `knot` | V4 工作区、余额、市场与价格、配额、小时租借、Sprint 1 阶段复盘，代表提交 `d0adeb3`、`1a1b590`、`34feed3`、`ffc6dc8` |
-| `Codex` | 身份基础、Sprint 2 实现与独立审核记录、验收修订和交付整理，代表提交 `b28217d`、`3504aa3`、`143f128`、`bfbcf3e` |
+| `DriOgon` | 身份基础、Sprint 2 实现与独立审核记录、验收修订和交付整理，代表提交 `b28217d`、`3504aa3`、`143f128`、`bfbcf3e` |
 
 可用 `git shortlog -sn HEAD` 和 `git log --all --oneline` 查看提交分布。课堂里程碑签收以课堂记录为准。
 
