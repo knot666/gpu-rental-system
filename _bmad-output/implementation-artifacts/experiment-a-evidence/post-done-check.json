@@ -1,0 +1,19 @@
+{
+  "checked": "2026-12-11T13:45:42.0373712+08:00",
+  "stories": {
+    "y": {
+      "checked_commit": "64a78a32d16441c5aa1aabd7dfa6a57d15f44bfc",
+      "status": "done",
+      "done_commit": "64a78a32d16441c5aa1aabd7dfa6a57d15f44bfc",
+      "changed_after_done": false
+    },
+    "x": {
+      "checked_commit": "bd6849128a4722750aad3dc4ea147259e7d6c511",
+      "status": "done",
+      "done_commit": "bd6849128a4722750aad3dc4ea147259e7d6c511",
+      "changed_after_done": false
+    }
+  },
+  "started": "2026-12-11T13:43:37.2413994+08:00",
+  "minimum_seconds": 120
+}

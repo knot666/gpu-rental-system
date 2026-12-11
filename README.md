@@ -14,7 +14,7 @@ GRIDLINE 用模拟 GPU、模拟余额和虚拟实例验证学生自助租借与�
 | 6 | 冲刺跟踪 | [sprint-status.yaml](_bmad-output/implementation-artifacts/sprint-status.yaml) · [冲刺计划](_bmad-output/implementation-artifacts/sprint-plan.md) |
 | 7 | 源码与测试 | [Web](apps/web/) · [API](apps/api/) · [迁移](db/migrations/) · [测试](tests/) · [FR/ADR/Story 追溯及 NFR 证据](_bmad-output/implementation-artifacts/requirements-verification.md) |
 | 8 | 人机决策日志 | [decision-log.md](decision-log.md) |
-| 9 | 复盘 | [retrospective.md](retrospective.md) · [实验 A 方案与原始记录表](_bmad-output/implementation-artifacts/experiment-a.md) |
+| 9 | 复盘 | [retrospective.md](retrospective.md) · [实验 A 实测报告与证据](_bmad-output/implementation-artifacts/experiment-a.md) |
 | 10 | 启动、分工、AI 声明及演示 | 当前 README · [10 分钟演示脚本](_bmad-output/implementation-artifacts/demo-script.md)，录屏待归档 |
 
 ## 本地运行

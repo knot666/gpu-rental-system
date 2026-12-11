@@ -1,0 +1,39 @@
+[
+  {
+    "id": "A1-zero",
+    "pass": true
+  },
+  {
+    "id": "A1-two",
+    "pass": true
+  },
+  {
+    "id": "A1-responsive",
+    "pass": true
+  },
+  {
+    "id": "A1-over-99",
+    "pass": true
+  },
+  {
+    "id": "A2",
+    "pass": true
+  },
+  {
+    "id": "A3",
+    "pass": true
+  },
+  {
+    "id": "A3-transient-recovery",
+    "pass": false,
+    "error": "Expected values to be strictly equal:\n\n'' !== '1'\n"
+  },
+  {
+    "id": "A4",
+    "pass": true
+  },
+  {
+    "id": "A5",
+    "pass": true
+  }
+]
