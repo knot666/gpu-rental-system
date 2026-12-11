@@ -1,25 +1,104 @@
-# GRIDLINE · 身份与会话基础
+# GRIDLINE GPU 租借管理系统
 
-Story 1.1 实现最小登录工作区、服务端会话与对象授权边界。资源、订单、钱包等业务尚未创建。需要 Node.js 26 LTS 和 PostgreSQL 18.x；依赖版本固定在 `package-lock.json`。
+GRIDLINE 用模拟 GPU、模拟余额和虚拟实例验证学生自助租借与管理员资源治理。两个 Sprint 实现小时 GPU、连续日租、独立无卡、数据保留与恢复、模板与个人镜像、监测回收、通知、对账和运营报表。当前基线为 9 个 Epic、31 个 Story，功能及受控场景的人工作业验收见 [验收汇总](_bmad-output/implementation-artifacts/manual-acceptance-2026-12-11.md)。
 
-## 后续前端 Story 的实施约束
+## 课程交付索引
 
-已获人工审核的 [V4 高保真原型](_bmad-output/planning-artifacts/ux-designs/ux-gpu-rental-system-2026-11-25/mockups/console-visual-v4.html) 是正式系统的视觉与交互实现基准。Story 1.2 及后续前端 Story 须直接将 V4 布局、样式、令牌、颜色、字体、间距、图表、导航、组件和交互逐步迁移为 React 组件，不擅自重新设计。模拟数据及原型 JavaScript 业务逻辑可由真实 API 替换。每个前端 Story 的验收须附实际渲染的正式页面与 V4 在相同视口、主题、代表性状态下的对比截图，并记录差异处理。完整规则见 [AGENTS.md](AGENTS.md) 和 [sprint-plan.md](_bmad-output/implementation-artifacts/sprint-plan.md)。
+| 顺序 | 产物 | 入口 |
+| --- | --- | --- |
+| 1 | 产品简报 | [product-brief.md](_bmad-output/planning-artifacts/product-brief.md) |
+| 2 | PRD | [PRD.md](_bmad-output/planning-artifacts/PRD.md) |
+| 3 | 架构及 ADR | [architecture.md](_bmad-output/planning-artifacts/architecture.md) |
+| 4 | Epic 与 Stories | [epics.md](_bmad-output/planning-artifacts/epics.md) · [实施卡与验收记录](_bmad-output/implementation-artifacts/) |
+| 5 | 项目上下文 | [project-context.md](_bmad-output/planning-artifacts/project-context.md) |
+| 6 | 冲刺跟踪 | [sprint-status.yaml](_bmad-output/implementation-artifacts/sprint-status.yaml) · [冲刺计划](_bmad-output/implementation-artifacts/sprint-plan.md) |
+| 7 | 源码与测试 | [Web](apps/web/) · [API](apps/api/) · [迁移](db/migrations/) · [测试](tests/) · [FR/ADR/Story 追溯及 NFR 证据](_bmad-output/implementation-artifacts/requirements-verification.md) |
+| 8 | 人机决策日志 | [decision-log.md](decision-log.md) |
+| 9 | 复盘 | [retrospective.md](retrospective.md) · [实验 A 方案与原始记录表](_bmad-output/implementation-artifacts/experiment-a.md) |
+| 10 | 启动、分工、AI 声明及演示 | 当前 README · [10 分钟演示脚本](_bmad-output/implementation-artifacts/demo-script.md)，录屏待归档 |
 
 ## 本地运行
 
-1. 从 Node.js 官方发布渠道安装 Node 26，并从 PostgreSQL 官方发布渠道准备 PostgreSQL 18。不要执行来源不明的安装脚本。
-2. 创建独立开发库与测试库，并分离具有 DDL 权限的迁移账号和受限 API 运行账号。复制 `.env.example` 为项目根目录的 `.env`，分别填写 `MIGRATION_DATABASE_URL` 与 `DATABASE_URL`；`SESSION_SECRET` 应是至少 32 字符的随机值，生产环境使用 HTTPS `APP_ORIGIN`。切勿提交真实密码或密钥。
-3. 在项目根目录执行：
+需要 Node.js 26.x、npm、PostgreSQL 18.x。浏览器自动化需要本机 Chrome。Windows 上若 npm 工作区链接报 EPERM，可启用 Windows 开发者模式、在获准的管理员终端安装，或在 WSL 中运行。实际版本由 [锁文件](package-lock.json) 固定。
+
+1. 在本机 PostgreSQL 新建数据库 `gridline_dev`，用具备建表及创建迁移所需权限组的数据库账号执行迁移。在仓库根目录把 [.env.example](.env.example) 复制为 `.env`，填写该账号的 `MIGRATION_DATABASE_URL`。连接串中密码的特殊字符需进行 URL 编码。
+2. 填写至少 32 字符的随机 `SESSION_SECRET`，保留 `APP_ORIGIN=http://localhost:5173`、`PORT=3000`。仅在隔离演示库把 `ENABLE_INTERNAL_RENTAL`、`ENABLE_INTERNAL_DAILY_RENTAL`、`ENABLE_INTERNAL_IMAGES` 设置为 `true`。
+3. 安装依赖并执行全部迁移，最新为 `032_notice_unread_count.sql`。
 
 ```bash
 npm ci
 npm run migrate
+```
+
+4. 在数据库管理员的 psql 会话创建运行角色。以下用 `\password` 交互设置登录密码。
+
+```sql
+CREATE ROLE gridline_api LOGIN;
+\password gridline_api
+GRANT gridline_runtime TO gridline_api;
+```
+
+将此角色的连接串填入根目录 `.env` 的 `DATABASE_URL`。随后在交互终端创建两种应用账号，分别输入至少 12 字符的密码。初始资源和一个可用环境模板由迁移提供，学生模拟余额由管理员登录后发放。
+
+```bash
+npm run create-user -- student@example.test student
+npm run create-user -- admin@example.test admin
 npm run build
 npm run dev:api
 ```
 
-另开终端运行 `npm run dev:web`，访问 `http://localhost:5173`。开发服务器将 `/api` 代理到 `127.0.0.1:3000`。会话 Cookie 始终设置 `HttpOnly; Secure; SameSite=Strict`；本机浏览器可使用 localhost 的安全上下文例外，其他环境必须启用 HTTPS。
+5. 在 `apps/web/.env.local` 配置隔离演示的 Vite 开关，然后在另一终端启动前端。根目录 `.env` 供 API 与命令脚本读取。
+
+```dotenv
+VITE_INTERNAL_RENTAL=true
+VITE_INTERNAL_DAILY_RENTAL=true
+VITE_INTERNAL_IMAGES=true
+```
+
+```bash
+npm run dev:web
+```
+
+用浏览器打开 [正式运行页面](http://localhost:5173/)。Vite 将 `/api` 代理到 `127.0.0.1:3000`。学生、管理员分别使用不同的浏览器配置文件，避免共享会话 Cookie。将真实密码与密钥放在本地，生产部署使用 HTTPS。已审核的 V4 原型见 [前端实现约束](AGENTS.md)。
+
+### 完整演示所需 Worker
+
+为每个常驻进程建立独立 PostgreSQL 登录角色。给角色授予表中的权限组，在根目录 `.env` 配置连接串。三个进程使用同名环境变量时，可以在各自终端用进程环境覆盖该值，Node 优先读取进程环境。API 与 Worker 使用同一个受保护的 `OPERATIONAL_AUDIT_DIR`。构建后分别在独立终端运行。
+
+| 进程 | 权限组 | 连接变量 | 启动命令 |
+| --- | --- | --- | --- |
+| 租借结算与到期 | `gridline_rental_worker` | `RENTAL_WORKER_DATABASE_URL` | `npm run worker:rental` |
+| 模拟监测与回收 | `gridline_rental_worker` | `RENTAL_WORKER_DATABASE_URL` | `npm run worker:monitor` |
+| 账务对账 | `gridline_rental_worker` | `RENTAL_WORKER_DATABASE_URL` | `npm run worker:reconciliation` |
+| 镜像计费 | `gridline_rental_worker` | `IMAGE_WORKER_DATABASE_URL` | `npm run worker:image` |
+| 保留提醒和清理 | `gridline_retention_worker` | `RETENTION_WORKER_DATABASE_URL` | `npm run worker:retention` |
+| 站内通知 | `gridline_notice_worker` | `NOTICE_WORKER_DATABASE_URL` | `npm run worker:notice` |
+
+可先登录管理员为演示学生发放模拟余额，再用学生账号进入即时市场完成购买。运行全部 Worker 后再进行自然到期、镜像计费和通知实验。加密备份与恢复另需 PostgreSQL 18 客户端工具及单独备份登录角色。 [备份与恢复记录](_bmad-output/implementation-artifacts/story-9-2-backup-verification.md)
+
+## 分工与协作证据
+
+下表按组员提供的名单平均分配汇报及交付责任。历史代码贡献另由 Git 提交核对。
+
+| 组员 | 负责内容 | 汇报及交付 |
+| --- | --- | --- |
+| 陈言泷（2601020042，组长） | 产品分析、PRD、冲刺计划与需求追溯 | 说明真实使用场景、范围取舍及需求如何落到 Story |
+| 许宇轩（2601020018，组员） | 系统架构、资源与配额、小时租借和并发一致性 | 讲解 ADR、四维容量、抢卡测试及账务约束 |
+| 甘伟鸿（2601020038，组员） | 日租、无卡、保留恢复、模板和镜像工作流 | 演示三模式状态、退款及实例恢复，归集相关验收证据 |
+| 赵宇欣（2601020033，组员） | 模拟监测、通知、运营和对账、跨故事质量验证 | 汇总测试和实验 A 度量，演示运营保障并归档录屏 |
+
+| Git 作者 | 已归档贡献示例 |
+| --- | --- |
+| `knot` | V4 工作区、余额、市场与价格、配额、小时租借、Sprint 1 阶段复盘，代表提交 `d0adeb3`、`1a1b590`、`34feed3`、`ffc6dc8` |
+| `Codex` | 身份基础、Sprint 2 实现与独立审核记录、验收修订和交付整理，代表提交 `b28217d`、`3504aa3`、`143f128`、`bfbcf3e` |
+
+可用 `git shortlog -sn HEAD` 和 `git log --all --oneline` 查看提交分布。课堂 M1–M4 通过情况待通过课堂记录核对。
+
+## AI 使用声明
+
+项目使用 BMAD-Method v6.12.1 和 Codex 桌面，涵盖产物起草、代码、测试、独立评审和交付整理。本交付核对会话主模型为 GPT-6。详细历史模型标识须从会话原记录核定。具体人工覆盖、开发/评审执行者与摘录见 [AI 会话证据](_bmad-output/implementation-artifacts/ai-session-evidence.md) 与 [决策日志](decision-log.md)。
+
+## Worker 与历史维护细节
 
 ### 保留提醒与到期清理 Worker
 
@@ -93,7 +172,7 @@ GRANT gridline_runtime TO gridline_api;
 
 ## 验证
 
-将 `TEST_DATABASE_URL` 指向**独立** PostgreSQL 18 测试库的迁移/fixture 账号，再运行：
+将 `TEST_DATABASE_URL` 指向**独立** PostgreSQL 18 测试库的迁移/fixture 账号，再运行以下命令。请从终端设置 TEST_DATABASE_URL，确保测试子进程继承该变量。
 
 ```bash
 npm run lint
@@ -103,7 +182,7 @@ npm run build
 npm run test:browser
 ```
 
-`npm test` 会先构建共享 contracts 和 API，再自动迁移测试库、清理仅身份相关表、建立测试账号，并以独立受限运行角色启动 HTTP API 验证真实数据库约束。测试账号 `student@example.test`、`other@example.test`、`admin@example.test` 的密码由 `TestPassword` 后接 `-2026!` 组成，仅用于隔离的测试库。测试会清空原有测试库身份数据，请勿指向开发或生产库。`npm run test:browser` 使用本机 Chrome 实际操作登录与角色页面；设置 `CHROME_PATH` 可指定已安装的 Chrome 可执行文件。CI 使用 PostgreSQL 18 服务运行同一套测试。
+`npm test` 会先构建共享 contracts 和 API，再自动迁移测试库、清理仅身份相关表、建立测试账号，并以独立受限运行角色启动 HTTP API 验证真实数据库约束。测试账号 `student@example.test`、`other@example.test`、`admin@example.test` 的密码由 `TestPassword` 后接 `-2026!` 组成，仅用于隔离的测试库。测试会清空原有测试库身份数据，请勿指向开发或生产库。`npm run test:browser` 使用本机 Chrome 实际操作登录与角色页面；设置 `CHROME_PATH` 可指定已安装的 Chrome 可执行文件。测试运行可能重置其目标隔离数据库的测试数据。最新实测范围见 NFR 证据矩阵。
 
 需要回滚 Story 1.1 迁移时，先备份目标库，再设置 `MIGRATION_DATABASE_URL`，依次执行 `npm run rollback:auth -- 002_auth_runtime.sql <准确数据库名>` 与 `npm run rollback:auth -- 001_auth.sql <准确数据库名>`。命令仅接受实际名称以 `_dev` 或 `_test` 结尾的 PostgreSQL 18 库，且要求参数再次准确确认库名；迁移未应用或有后续表依赖时会在事务中失败，避免级联删除。回滚只删除身份相关表、审计触发器与函数，保留迁移记录表和其他模块；集群级的不可登录权限组保留，以免影响其他数据库。生产库不提供自动回滚，须走备份恢复与变更审核。
 
