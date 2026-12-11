@@ -41,4 +41,4 @@ Windows 全量小时租用测试仍含两条既有 Worker SIGTERM 用例，在 W
 - 用户亲测发布模板时收到合并错误提示，询问规则并要求页面提供简单提示。本次人工修改由用户明确提出。 [决策日志 D17](../../decision-log.md)
 - 修订后，三个字段下均显示填写要求。提交无效输入时标记第一个无效字段并说明规则。Chrome 与真实隔离 PostgreSQL 测试 2/2 通过，覆盖三字段校验、有效发布及版本递增。类型检查和修改范围 lint 通过。
 - 1280×800 浅深主题保留既有两列布局，实际表单增加字段下方的提示行。 [浅色正式](visual-evidence/story-7-1/publish-field-hints/react-admin-templates-light-1280x800.png) · [浅色 V4](visual-evidence/story-7-1/publish-field-hints/v4-admin-templates-light-1280x800.png) · [深色正式](visual-evidence/story-7-1/publish-field-hints/react-admin-templates-dark-1280x800.png) · [深色 V4](visual-evidence/story-7-1/publish-field-hints/v4-admin-templates-dark-1280x800.png)
-- 用户对修订版的人工复验结果待确认。
+- 2026-12-11 用户确认除七项受控场景外，其余人工验收通过。模板发布提示纳入该确认范围。 [人工验收汇总](manual-acceptance-2026-12-11.md)
