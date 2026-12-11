@@ -35,3 +35,10 @@ Windows 全量小时租用测试仍含两条既有 Worker SIGTERM 用例，在 W
 ## 独立验收
 
 独立验收 Agent 在隔离副本只读复核规格、Epic 7、Story 7.1、迁移/API/前端和测试，独立运行 `npm.cmd run build`、`npm.cmd run lint`、真实 PostgreSQL 组合测试 33/33、小时租用可运行部分 25/25、浏览器测试 2/2，并检查 React/V4 浅深色模板选择与实例来源截图。结论 **PASS**，未发现 Story 7.1 阻断项；可按用户既有预授权登记为「用户人工审核通过」。Agent 未把其操作描述成用户现场操作。Windows Worker SIGTERM 两项仍按上述限制记录；实例卡片的长费用文本换行属于既有视觉待办，非本故事阻断项。
+
+## 2026-12-11 人工验收反馈与修订
+
+- 用户亲测发布模板时收到合并错误提示，询问规则并要求页面提供简单提示。本次人工修改由用户明确提出。 [决策日志 D17](../../decision-log.md)
+- 修订后，三个字段下均显示填写要求。提交无效输入时标记第一个无效字段并说明规则。Chrome 与真实隔离 PostgreSQL 测试 2/2 通过，覆盖三字段校验、有效发布及版本递增。类型检查和修改范围 lint 通过。
+- 1280×800 浅深主题保留既有两列布局，实际表单增加字段下方的提示行。 [浅色正式](visual-evidence/story-7-1/publish-field-hints/react-admin-templates-light-1280x800.png) · [浅色 V4](visual-evidence/story-7-1/publish-field-hints/v4-admin-templates-light-1280x800.png) · [深色正式](visual-evidence/story-7-1/publish-field-hints/react-admin-templates-dark-1280x800.png) · [深色 V4](visual-evidence/story-7-1/publish-field-hints/v4-admin-templates-dark-1280x800.png)
+- 用户对修订版的人工复验结果待确认。

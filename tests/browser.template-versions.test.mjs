@@ -46,6 +46,18 @@ test('管理员发布、学生选择旧版本并在实例详情追溯，V4 浅�
  try{
   await login(ap,admin,'管理员工作区');await ap.goto(origin+'/admin/templates');await ap.getByRole('heading',{name:'预设环境模板。'}).waitFor();
   await adminProto.goto(pathToFileURL(prototype).href);await adminProto.locator('[data-action="role"]').click();await adminProto.locator('[data-go="templates"]').click();
+  await ap.getByText('4–500 个字符，简述本次发布的原因。',{exact:true}).waitFor();
+  const invalidInputs = [
+    ['模板代码','CUDA_Base','模板代码'],
+    ['模板代码','cuda-base','版本标题'],
+    ['版本标题','CUDA Base 1','发布原因'],
+  ];
+  await ap.getByLabel('发布原因').fill('测试');
+  for(const [label,value,invalid] of invalidInputs){
+   await ap.getByLabel(label).fill(value);await ap.getByRole('button',{name:'发布版本'}).click();
+   await ap.getByRole('alert').filter({hasText:`请检查${invalid}。`}).waitFor();
+   assert.equal(await ap.getByLabel(invalid).getAttribute('aria-invalid'),'true');
+  }
   await ap.getByLabel('模板代码').fill('cuda-base');await ap.getByLabel('版本标题').fill('CUDA Base 1');await ap.getByLabel('发布原因').fill('浏览器验收首版');await ap.getByRole('button',{name:'发布版本'}).click();
   await ap.getByText('CUDA Base 1 · cuda-base / v1').first().waitFor();
   await ap.getByLabel('版本标题').fill('CUDA Base 2');await ap.getByLabel('发布原因').fill('浏览器验收新版');await ap.getByRole('button',{name:'发布版本'}).click();

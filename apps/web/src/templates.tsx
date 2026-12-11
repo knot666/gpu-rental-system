@@ -85,11 +85,22 @@ export function StudentTemplatesPage({userId,csrfToken,onMarket}:{userId:string;
 }
 
 export function AdminTemplatesPage({csrfToken}:{csrfToken:string}) {
+  const fieldRules = {
+    code: '2–32 个字符，以小写英文字母开头，仅使用小写字母、数字和短横线。',
+    title: '2–120 个字符，可使用中文。',
+    reason: '4–500 个字符，简述本次发布的原因。',
+  };
   const {items,error,retry}=useTemplates(true);
   const [code,setCode]=useState('');const [title,setTitle]=useState('');const [reason,setReason]=useState('');
   const [busy,setBusy]=useState(false);const [notice,setNotice]=useState('');
+  const [invalidField,setInvalidField]=useState<keyof typeof fieldRules | null>(null);
   const [pending,setPending]=useState<{payload:string;key:string}|null>(null);
-  async function publish(){setBusy(true);setNotice('');try{
+  async function publish(){
+    setNotice('');
+    if (!/^[a-z][a-z0-9-]{1,31}$/.test(code)) { setInvalidField('code'); return; }
+    if (title.trim().length < 2 || title.trim().length > 120) { setInvalidField('title'); return; }
+    if (reason.trim().length < 4 || reason.trim().length > 500) { setInvalidField('reason'); return; }
+    setInvalidField(null);setBusy(true);try{
     const payload=JSON.stringify({code,title,reason});const key=pending?.payload===payload?pending.key:crypto.randomUUID();setPending({payload,key});
     const response=await fetch('/api/v1/admin/templates',{method:'POST',credentials:'same-origin',headers:{Origin:location.origin,'X-CSRF-Token':csrfToken,'Content-Type':'application/json','Idempotency-Key':key},body:payload});
     const body=await response.json().catch(()=>null);if(!response.ok)throw new Error(body?.message||'发布失败');
@@ -98,7 +109,21 @@ export function AdminTemplatesPage({csrfToken}:{csrfToken:string}) {
   return <div className="v3-page"><div className="v3-head"><div><div className="v3-eyebrow">ENVIRONMENTS / 模板管理</div><h1>预设环境模板。</h1><p>按代码顺序发布新版本；已发布内容不可修改或删除。</p></div></div>
     <AdminImageQuotas csrfToken={csrfToken}/>
     <div className="two-col"><section className="panel panel-pad"><h2 className="section-title">已发布版本</h2><div className="separator"/>{error?<ErrorState description={error} onRetry={retry}/>:items===null?<LoadingState label="读取模板版本…"/>:items.length===0?<EmptyState description="暂无模板。填写右侧信息发布首版。"/>:items.map(item=><div className="summary-row" key={item.id}><b>{templateLabel(item)}</b><span className="subtle">已发布</span></div>)}</section>
-      <section className="panel panel-pad"><h2 className="section-title">发布新版本</h2><p className="subtle">同代码自动递增版本；环境仅为虚拟来源元数据。</p><label className="form-label" htmlFor="template-code">模板代码</label><input className="field template-field" id="template-code" value={code} onChange={event=>setCode(event.target.value)} placeholder="gridline-ubuntu"/><label className="form-label" htmlFor="template-title">版本标题</label><input className="field template-field" id="template-title" value={title} onChange={event=>setTitle(event.target.value)} placeholder="Ubuntu 24.04 · CUDA 基础环境"/><label className="form-label" htmlFor="template-reason">发布原因</label><textarea className="field template-field template-reason" id="template-reason" value={reason} onChange={event=>setReason(event.target.value)} placeholder="说明本次发布"/><button className="btn accent" disabled={busy} onClick={()=>void publish()}>{busy?'发布中…':'发布版本'}</button>{notice&&<p className="notice" role="status">{notice}</p>}</section></div>
+      <section className="panel panel-pad">
+        <h2 className="section-title">发布新版本</h2><p className="subtle">同代码自动递增版本。环境为虚拟来源元数据。</p>
+        <label className="form-label" htmlFor="template-code">模板代码</label>
+        <input className="field template-field" id="template-code" value={code} onChange={event=>{setCode(event.target.value);if(invalidField==='code')setInvalidField(null);}} placeholder="gridline-ubuntu" aria-describedby="template-code-hint" aria-invalid={invalidField==='code'}/>
+        <p className="form-help" id="template-code-hint">{fieldRules.code}</p>
+        <label className="form-label" htmlFor="template-title">版本标题</label>
+        <input className="field template-field" id="template-title" value={title} onChange={event=>{setTitle(event.target.value);if(invalidField==='title')setInvalidField(null);}} placeholder="Ubuntu 24.04 · CUDA 基础环境" aria-describedby="template-title-hint" aria-invalid={invalidField==='title'}/>
+        <p className="form-help" id="template-title-hint">{fieldRules.title}</p>
+        <label className="form-label" htmlFor="template-reason">发布原因</label>
+        <textarea className="field template-field template-reason" id="template-reason" value={reason} onChange={event=>{setReason(event.target.value);if(invalidField==='reason')setInvalidField(null);}} placeholder="例如：更新 Ubuntu 基础环境" aria-describedby="template-reason-hint" aria-invalid={invalidField==='reason'}/>
+        <p className="form-help" id="template-reason-hint">{fieldRules.reason}</p>
+        <button className="btn accent" disabled={busy} onClick={()=>void publish()}>{busy?'发布中…':'发布版本'}</button>
+        {invalidField&&<p className="notice bad" role="alert">请检查{({code:'模板代码',title:'版本标题',reason:'发布原因'})[invalidField]}。{fieldRules[invalidField]}</p>}
+        {notice&&<p className="notice" role="status">{notice}</p>}
+      </section></div>
   </div>;
 }
 
