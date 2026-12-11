@@ -35,7 +35,7 @@ before(async()=>{
  const url=new URL(source);url.pathname='/postgres';maintenance=new pg.Client({connectionString:url.toString()});await maintenance.connect();await maintenance.query(`CREATE DATABASE ${dbName}`);
  input.pathname=`/${dbName}`;pool=new pg.Pool({connectionString:input.toString()});execFileSync(process.execPath,['scripts/migrate.mjs'],{env:{...process.env,MIGRATION_DATABASE_URL:input.toString()}});
  role=`gridline_retention_browser_${randomBytes(5).toString('hex')}`;const secret=randomBytes(32).toString('hex');await pool.query(`CREATE ROLE ${role} LOGIN PASSWORD '${secret}'`);await pool.query(`GRANT gridline_runtime TO ${role}`);
- input.username=role;input.password=secret;process.env.DATABASE_URL=input.toString();process.env.ENABLE_INTERNAL_RENTAL='true';process.env.VITE_INTERNAL_RENTAL='true';process.env.ENABLE_INTERNAL_DAILY_RENTAL='true';process.env.VITE_INTERNAL_DAILY_RENTAL='true';
+ input.username=role;input.password=secret;process.env.DATABASE_URL=input.toString();process.env.ENABLE_INTERNAL_RENTAL='true';process.env.VITE_INTERNAL_RENTAL='true';process.env.ENABLE_INTERNAL_DAILY_RENTAL='true';process.env.VITE_INTERNAL_DAILY_RENTAL='true';process.env.VITE_INTERNAL_IMAGES='true';
  const webPort=await freePort(),apiPort=await freePort();origin=`http://127.0.0.1:${webPort}`;process.env.APP_ORIGIN=origin;process.env.SESSION_SECRET=`rental-browser-${randomBytes(32).toString('hex')}`;
  user=await seed('student');admin=await seed('admin');const {start}=await import('../apps/api/dist/main.js');app=await start(apiPort);
  vite=await createViteServer({configFile:false,root:resolve('apps/web'),plugins:[(await import('@vitejs/plugin-react')).default()],server:{host:'127.0.0.1',port:webPort,strictPort:true,proxy:{'/api':`http://127.0.0.1:${apiPort}`}},logLevel:'error'});await vite.listen();
@@ -127,8 +127,12 @@ test('报价变更与保留过期在浏览器中保留选配并说明原因',{ti
    const end=await fetch('/api/v1/student/rentals/'+order.id+'/end',{method:'POST',headers:{Origin:globalThis.location.origin,'X-CSRF-Token':token,'Content-Type':'application/json','Idempotency-Key':globalThis.crypto.randomUUID()},body:JSON.stringify({reason:'shutdown'})});if(end.status!==201)throw Error(await end.text());return order;
   });
   const url=`${origin}/student/market/s03/configure/${old.instanceId}/${old.id}`;
+  const imagePreferenceKey=`gridline:selected-image:${user.id}`;
+  const previousImageId=randomUUID();
+  await page.evaluate(({key,imageId})=>globalThis.sessionStorage.setItem(key,imageId),{key:imagePreferenceKey,imageId:previousImageId});
   await page.goto(url);await page.getByRole('heading',{name:'恢复原实例。'}).waitFor();
   await page.getByRole('button',{name:'核对并确认 ↗'}).click();
+  assert.equal(await page.evaluate(key=>globalThis.sessionStorage.getItem(key),imagePreferenceKey),previousImageId);
   await pool.query(`INSERT INTO catalog_price_versions(server_id,effective_at,gpu_hourly,gpu_daily,cpu_hourly,memory_gib_hourly,storage_gib_hourly)
    SELECT server_id,clock_timestamp(),gpu_hourly,gpu_daily,cpu_hourly,memory_gib_hourly,storage_gib_hourly
    FROM catalog_price_versions WHERE server_id='s03' ORDER BY effective_at DESC,id DESC LIMIT 1`);

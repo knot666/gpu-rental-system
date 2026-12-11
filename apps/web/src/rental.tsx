@@ -81,7 +81,7 @@ export function RentalConfigPage({userId,serverId,restoreId,restoreRentalId,csrf
  const [restoreLoadError,setRestoreLoadError]=useState('');
  const {items:templates,error:templatesError,retry:retryTemplates}=useTemplates();
  const [selectedTemplateId,setSelectedTemplateId]=useState(()=>sessionStorage.getItem(`gridline:selected-template:${userId}`)??'');
- const [sourceImageId,setSourceImageId]=useState(()=>internalImages?sessionStorage.getItem(`gridline:selected-image:${userId}`)??'':'');
+ const [sourceImageId,setSourceImageId]=useState(()=>internalImages&&!restoreId?sessionStorage.getItem(`gridline:selected-image:${userId}`)??'':'');
  const [imageOptions,setImageOptions]=useState<ImageOption[]>([]);
  const selectedImage=imageOptions.find(image=>image.id===sourceImageId);
  useEffect(()=>{if(selectedImage)setSelectedTemplateId(selectedImage.templateVersionId)},[selectedImage?.id]);
