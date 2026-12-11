@@ -526,4 +526,4 @@ Epic 顺序表示最早可实施顺序。共用的认证、令牌、事务、账
 | 2026-11-26 | 本轮用户集中审核 4 | 接受 `billing_pending` 权益保护，细化运行、退租、新消费、告警与人工处置。 | 3.5、开放条件 |
 | 2026-11-26 | 定稿前修订 | V4/钱包/配额只读前移；持久默认模板、最小结果查询/结束命令、最小通知前移；镜像正式入口延后至收费冻结闭环。 | 1.2—1.5、2.3、3.1—3.5、7.1—7.4、8.2 |
 
-本文 `status: final` 表示 Epic/Story 拆分获审核并通过设计一致性检查，不表示代码已实施或功能已开放。本轮到此结束；不启动 Sprint Planning、不初始化项目、不下载安装依赖、不编写正式业务代码。
+本文的 `status: final` 表示 Epic 和 Story 的设计拆分已审核。实施状态见 [冲刺跟踪](../implementation-artifacts/sprint-status.yaml)，逐项证据见 [31 个 Story 验收入口](../implementation-artifacts/requirements-verification.md#31-个-story-验收入口)。正式开放条件见上文。

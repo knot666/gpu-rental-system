@@ -1,6 +1,6 @@
-# GRIDLINE GPU 租借管理系统
+# GRIDLINE 研究生实验室 GPU 云算力租借与实例管理平台
 
-GRIDLINE 用模拟 GPU、模拟余额和虚拟实例验证学生自助租借与管理员资源治理。两个 Sprint 实现小时 GPU、连续日租、独立无卡、数据保留与恢复、模板与个人镜像、监测回收、通知、对账和运营报表。当前基线为 9 个 Epic、31 个 Story，功能及受控场景的人工作业验收见 [验收汇总](_bmad-output/implementation-artifacts/manual-acceptance-2026-12-11.md)。
+GRIDLINE 面向研究生实验室的共享算力使用者和资源管理员。课程交付版使用模拟 GPU、模拟余额和虚拟实例，支持小时租借、连续日租、独立无卡、数据保留与恢复、模板与个人镜像、监测回收、通知、对账和运营报表。两个 Sprint 共 9 个 Epic、31 个 Story，组员已确认隔离环境中的常规功能和七项受控场景通过。 [验收汇总](_bmad-output/implementation-artifacts/manual-acceptance-2026-12-11.md)
 
 ## 课程交付索引
 
@@ -9,13 +9,17 @@ GRIDLINE 用模拟 GPU、模拟余额和虚拟实例验证学生自助租借与�
 | 1 | 产品简报 | [product-brief.md](_bmad-output/planning-artifacts/product-brief.md) |
 | 2 | PRD | [PRD.md](_bmad-output/planning-artifacts/PRD.md) |
 | 3 | 架构及 ADR | [architecture.md](_bmad-output/planning-artifacts/architecture.md) |
-| 4 | Epic 与 Stories | [epics.md](_bmad-output/planning-artifacts/epics.md) · [实施卡与验收记录](_bmad-output/implementation-artifacts/) |
+| 4 | Epic 与 Stories | [epics.md](_bmad-output/planning-artifacts/epics.md) · [31 个 Story 逐项验收](_bmad-output/implementation-artifacts/requirements-verification.md#31-个-story-验收入口) |
 | 5 | 项目上下文 | [project-context.md](_bmad-output/planning-artifacts/project-context.md) |
 | 6 | 冲刺跟踪 | [sprint-status.yaml](_bmad-output/implementation-artifacts/sprint-status.yaml) · [冲刺计划](_bmad-output/implementation-artifacts/sprint-plan.md) |
 | 7 | 源码与测试 | [Web](apps/web/) · [API](apps/api/) · [迁移](db/migrations/) · [测试](tests/) · [FR/ADR/Story 追溯及 NFR 证据](_bmad-output/implementation-artifacts/requirements-verification.md) |
 | 8 | 人机决策日志 | [decision-log.md](decision-log.md) |
 | 9 | 复盘 | [retrospective.md](retrospective.md) · [实验 A 实测报告与证据](_bmad-output/implementation-artifacts/experiment-a.md) |
-| 10 | 启动、分工、AI 声明及演示 | 当前 README · [10 分钟演示脚本](_bmad-output/implementation-artifacts/demo-script.md)，录屏待归档 |
+| 10 | 启动、分工、AI 声明及演示 | 当前 README · [课程说明 Word](README.docx) · [10 分钟演示脚本](_bmad-output/implementation-artifacts/demo-script.md) |
+
+## 评审核对
+
+课程功能验收使用隔离数据库。并发验证保留 Linux 通过记录及后续 Windows 复测中的 HTTP 500。月度 99.9% 可用率和实际读屏软件待实测。人工覆盖的历史归档与本轮原话均可从决策条目追溯，完整会话导出和 10 分钟成片待归档。 [NFR 证据](_bmad-output/implementation-artifacts/requirements-verification.md) · [决策日志](decision-log.md) · [AI 会话证据](_bmad-output/implementation-artifacts/ai-session-evidence.md)
 
 ## 本地运行
 
@@ -59,11 +63,11 @@ VITE_INTERNAL_IMAGES=true
 npm run dev:web
 ```
 
-用浏览器打开 [正式运行页面](http://localhost:5173/)。Vite 将 `/api` 代理到 `127.0.0.1:3000`。学生、管理员分别使用不同的浏览器配置文件，避免共享会话 Cookie。将真实密码与密钥放在本地，生产部署使用 HTTPS。已审核的 V4 原型见 [前端实现约束](AGENTS.md)。
+用浏览器打开 [本地演示页面](http://localhost:5173/)。Vite 将 `/api` 代理到 `127.0.0.1:3000`。学生、管理员分别使用不同的浏览器配置文件，避免共享会话 Cookie。将真实密码与密钥放在本地，生产部署使用 HTTPS。已审核的 V4 原型见 [前端实现约束](AGENTS.md)。
 
 ### 完整演示所需 Worker
 
-为每个常驻进程建立独立 PostgreSQL 登录角色。给角色授予表中的权限组，在根目录 `.env` 配置连接串。三个进程使用同名环境变量时，可以在各自终端用进程环境覆盖该值，Node 优先读取进程环境。API 与 Worker 使用同一个受保护的 `OPERATIONAL_AUDIT_DIR`。构建后分别在独立终端运行。
+为每个常驻进程建立独立 PostgreSQL 登录角色。给角色授予表中的权限组，在根目录 `.env` 配置连接串。若示例文件未列出 `RENTAL_WORKER_DATABASE_URL` 或 `RETENTION_WORKER_DATABASE_URL`，按表补入这两个变量。三个进程使用同名环境变量时，可以在各自终端用进程环境覆盖该值，Node 优先读取进程环境。API 与 Worker 使用同一个受保护的 `OPERATIONAL_AUDIT_DIR`。构建后分别在独立终端运行。
 
 | 进程 | 权限组 | 连接变量 | 启动命令 |
 | --- | --- | --- | --- |
@@ -78,9 +82,8 @@ npm run dev:web
 
 ## 分工与协作证据
 
-下表按组员提供的名单平均分配汇报及交付责任。历史代码贡献另由 Git 提交核对。
 
-| 组员 | 负责内容 | 汇报及交付 |
+| 组员 | 负责的交付材料 | 汇报及交付 |
 | --- | --- | --- |
 | 陈言泷（2601020042，组长） | 产品分析、PRD、冲刺计划与需求追溯 | 说明真实使用场景、范围取舍及需求如何落到 Story |
 | 许宇轩（2601020018，组员） | 系统架构、资源与配额、小时租借和并发一致性 | 讲解 ADR、四维容量、抢卡测试及账务约束 |
@@ -92,7 +95,7 @@ npm run dev:web
 | `knot` | V4 工作区、余额、市场与价格、配额、小时租借、Sprint 1 阶段复盘，代表提交 `d0adeb3`、`1a1b590`、`34feed3`、`ffc6dc8` |
 | `Codex` | 身份基础、Sprint 2 实现与独立审核记录、验收修订和交付整理，代表提交 `b28217d`、`3504aa3`、`143f128`、`bfbcf3e` |
 
-可用 `git shortlog -sn HEAD` 和 `git log --all --oneline` 查看提交分布。课堂 M1–M4 通过情况待通过课堂记录核对。
+可用 `git shortlog -sn HEAD` 和 `git log --all --oneline` 查看提交分布。课堂里程碑签收以课堂记录为准。
 
 ## AI 使用声明
 

@@ -6,8 +6,8 @@
 
 | 组件 | 当前约束或锁定版本 | 依据 |
 | --- | --- | --- |
-| BMAD 工作流 | v6.12.1 | 本项目工作流版本；各 Story 按仓库 `.agents/skills/bmad-build/SKILL.md` 渲染后执行 |
-| Node.js | 26.x（`>=26 <27`） | 根 `package.json`；完整环境回归仍须在交付前复核 |
+| BMAD 工作流 | v6.12.1 | 仓库安装清单与 `.agents/skills/bmad-build/SKILL.md` |
+| Node.js | 26.x（`>=26 <27`） | 根 `package.json`。交付复验使用 Node.js 26.13.0 |
 | TypeScript | 6.0.3 | 根 `package.json`、`package-lock.json` |
 | NestJS | 12.6.2 | `apps/api/package.json` |
 | React / React DOM | 19.3.1 / 19.3.1 | `apps/web/package.json` |
@@ -34,4 +34,4 @@
 
 ## 当前交付门槛
 
-`sprint-status.yaml` 记录各 Story 的真实状态。正式开放租借仍需 Story 8.2、Epic 9、跨 Story 系统级验收、100 并发性能与实际读屏软件测试等门槛；已完成的单个 Story 不自动开放入口。演示和测试使用隔离数据库，不使用演示数据作为计费或权限正确性的证明。
+31 个 Story 的课程验收状态见 [冲刺跟踪](../implementation-artifacts/sprint-status.yaml)。普通用户开放仍需按 [Sprint 计划](../implementation-artifacts/sprint-plan.md#关键路径阻塞与正式开放) 核对跨 Story 门槛，性能及无障碍的实际证据见 [NFR 矩阵](../implementation-artifacts/requirements-verification.md#nfr-证据矩阵)。演示和自动测试分别使用隔离数据库。

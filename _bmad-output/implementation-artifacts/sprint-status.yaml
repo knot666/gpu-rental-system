@@ -21,6 +21,9 @@
 #   - in-progress: Actively being worked on
 #   - done: Completed
 
+# 课程评审：done 记录 Story 的课内验收状态。跨 Story 正式开放条件见 sprint-plan.md。
+# 用户集中复验另存 manual-acceptance-2026-12-11.md。
+
 # WORKFLOW NOTES:
 # ===============
 # - Epic transitions to 'in-progress' automatically when its first story starts (via build's sprint sync)
@@ -151,5 +154,3 @@ action_items:
     owner: "Rental and billing owner"
     status: open
     ref: "_bmad-output/implementation-artifacts/sprint-1-retrospective-2026-11-28.md"
-
-
