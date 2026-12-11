@@ -83,12 +83,16 @@ test('student inbox preserves exact times, read state and retained-instance deep
   await login(page,user);await page.goto(origin+'/student/notifications');
   const row=page.locator('.price-notice-row').filter({hasText:fixture.instanceId});
   await row.locator('.tiny').getByText('72 小时提醒',{exact:false}).waitFor();
+  const sidebar=page.getByRole('complementary').getByRole('button',{name:'通知中心',exact:true});
+  const unread=sidebar.locator('.notice-unread');
+  await unread.getByText('1',{exact:true}).waitFor();
   const deadline=(await pool.query('SELECT retained_until FROM rental_instances WHERE id=$1',[fixture.instanceId])).rows[0].retained_until;
   const display=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(deadline);
   assert.ok((await row.innerText()).includes(display));
   await proto.goto(pathToFileURL(prototype).href);await proto.locator('[data-go="notifications"]').first().click();
   await pair(page,proto,'student-notifications','light');await pair(page,proto,'student-notifications','dark');
   await row.getByRole('button',{name:'标记已读',exact:true}).click();
+  await unread.waitFor({state:'hidden'});
   await row.getByText('已读',{exact:false}).waitFor();await page.reload();
   await row.getByRole('button',{name:'查看并操作',exact:false}).waitFor();
   assert.equal(await row.getByRole('button',{name:'标记已读',exact:true}).count(),0);
@@ -178,11 +182,18 @@ test('load earlier notifications keeps old reminders reachable beyond the first 
  try {
   await login(page,owner);await page.goto(origin+'/student/notifications');
   await page.getByRole('button',{name:'加载更早通知',exact:true}).waitFor();
+  const sidebar=page.getByRole('complementary').getByRole('button',{name:'通知中心',exact:true});
+  await sidebar.getByText('99+',{exact:true}).waitFor();
+  assert.equal(await sidebar.getAttribute('aria-description'),'102 条未读通知');
+  const wrongAudience=await page.evaluate(async()=> (await fetch('/api/v1/admin/notification-center/unread-count')).status);
+  assert.equal(wrongAudience,403);
   assert.equal(await page.locator('.price-notice-row').count(),100);
   assert.equal(await page.getByText('较早的重要提醒',{exact:false}).count(),0);
   await page.getByRole('button',{name:'加载更早通知',exact:true}).click();
   await page.getByText('较早的重要提醒',{exact:false}).waitFor();
   assert.equal(await page.locator('.price-notice-row').count(),102);
   assert.equal(await page.getByRole('button',{name:'加载更早通知',exact:true}).count(),0);
+  await page.locator('.price-notice-row').filter({hasText:'较早的重要提醒'}).getByRole('button',{name:'标记已读'}).click();
+  await page.locator('.notice-nav[aria-description="101 条未读通知"]').waitFor();
  } finally {await context.close()}
 });

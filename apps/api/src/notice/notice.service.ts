@@ -11,6 +11,17 @@ export class NoticeService {
   private authorize(user: Identity, audience: 'student' | 'admin') {
     if (user.role !== audience) throw new AuthError(403, 'FORBIDDEN', '通知无权限');
   }
+  async unreadCount(user: Identity, audience: 'student' | 'admin') {
+    this.authorize(user, audience);
+    try {
+      const result = await this.db.query<{ count: string }>(
+        'SELECT notice_unread_count($1,$2) AS count', [user.id, audience]);
+      return { unreadCount: Number(result.rows[0].count) };
+    } catch (error) {
+      if ((error as { code?: string })?.code === '42501') throw new AuthError(403, 'FORBIDDEN', '通知无权限');
+      throw error;
+    }
+  }
   async list(user: Identity, audience: 'student' | 'admin', after?: string) {
     this.authorize(user, audience);
     if (after !== undefined) await this.detail(user, audience, after);

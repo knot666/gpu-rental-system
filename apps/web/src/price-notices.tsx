@@ -30,6 +30,7 @@ type Props = {
   onServer: (id: string) => void;
   onInstance: (id: string) => void;
   onQuota: () => void;
+  onRead: () => void;
 };
 type NoticePage = { notices: Notice[]; nextCursor: string | null };
 const kindLabels: Record<string, string> = {
@@ -58,7 +59,7 @@ async function load<T>(url: string, options?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export function PriceNoticesPage({ admin, csrfToken, onServer, onInstance, onQuota }: Props) {
+export function PriceNoticesPage({ admin, csrfToken, onServer, onInstance, onQuota, onRead }: Props) {
   const [notices, setNotices] = useState<Notice[]>([]);
   const [failures, setFailures] = useState<Failure[]>([]);
   const [loading, setLoading] = useState(true);
@@ -108,6 +109,7 @@ export function PriceNoticesPage({ admin, csrfToken, onServer, onInstance, onQuo
       body: '{}',
     });
     setNotices(items => items.map(value => value.id === item.id ? current : value));
+    onRead();
     return current;
   }
 

@@ -112,6 +112,8 @@ function App() {
   const [balanceMinor, setBalanceMinor] = useState<string | null>(null);
   const [balanceError, setBalanceError] = useState(false);
   const [balanceVersion, setBalanceVersion] = useState(0);
+  const [unread, setUnread] = useState<{ account: string; count: number } | null>(null);
+  const [unreadVersion, setUnreadVersion] = useState(0);
   const [quotaSummary, setQuotaSummary] = useState<{ occupiedGpu: number; gpuLimit: number; extraGpuLimit: number } | null>(null);
   const [path, setPath] = useState(window.location.pathname);
   const [collapsed, setCollapsed] = useState(() => window.matchMedia('(min-width: 768px) and (max-width: 1279px)').matches);
@@ -127,6 +129,35 @@ function App() {
   const pendingNavigationFocus = useRef(false);
   const viewRef = useRef<View>(view);
   viewRef.current = view;
+  const noticeRole = view.kind === 'signedIn' ? view.user.role : null;
+  const noticeAccount = view.kind === 'signedIn' ? `${view.user.role}:${view.user.id}` : null;
+  const unreadCount = unread?.account === noticeAccount ? unread?.count ?? 0 : 0;
+  useEffect(() => {
+    if (!noticeRole || !noticeAccount) { setUnread(null); return; }
+    let request: AbortController | undefined;
+    function refresh() {
+      if (document.hidden) return;
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      void api<{ unreadCount: number }>(`/${noticeRole}/notification-center/unread-count`, { signal: controller.signal })
+        .then(data => {
+          if (!controller.signal.aborted && Number.isSafeInteger(data.unreadCount) && data.unreadCount >= 0) {
+            setUnread({ account: noticeAccount!, count: data.unreadCount });
+          }
+        }).catch(() => { /* Keep the last count while the request is unavailable. */ });
+    }
+    refresh();
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      request?.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [noticeAccount, noticeRole, unreadVersion]);
   useEffect(() => {
     if (view.kind !== 'signedIn' || view.user.role !== 'student') { setBalanceMinor(null); setBalanceError(false); return; }
     let active = true;
@@ -314,13 +345,13 @@ function App() {
     {mobileOpen && <button className="mobile-scrim" aria-label="关闭导航" onClick={() => { setMobileOpen(false); mobileTrigger.current?.focus(); }}/>}
     <aside ref={sidebarRef} inert={narrow && !mobileOpen} className={`sidebar${collapsed ? ' collapsed' : ''}${mobileOpen ? ' mobile-open' : ''}`} aria-label={`${workspaceName}侧栏`}>
       <div className="brand"><Logo/><button className="collapse" aria-label={collapsed ? '展开导航' : '折叠导航'} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><Icon name="collapse"/></button><button className="icon-btn mobile-close" aria-label="关闭导航" onClick={() => { setMobileOpen(false); mobileTrigger.current?.focus(); }}>×</button></div>
-      <div className="nav-scroll"><div className="nav-label">{user.role === 'admin' ? 'OPERATIONS' : 'WORKSPACE'}</div><nav aria-label="主导航">{nav.map((item, index) => <button key={item.id} className={`nav-item${activeId === item.id && !forbidden ? ' active' : ''}`} aria-label={index === 0 ? workspaceName : item.label} aria-current={activeId === item.id && !forbidden ? 'page' : undefined} title={item.label} onClick={() => go(item.id)}><Icon name={item.icon}/><span>{item.label}</span></button>)}</nav><div className="nav-label">ACCOUNT</div><button className={`nav-item${activeId === 'notifications' && !forbidden ? ' active' : ''}`} onClick={() => go('notifications')} title="通知中心"><Icon name="bell"/><span>通知中心</span></button></div>
+      <div className="nav-scroll"><div className="nav-label">{user.role === 'admin' ? 'OPERATIONS' : 'WORKSPACE'}</div><nav aria-label="主导航">{nav.map((item, index) => <button key={item.id} className={`nav-item${activeId === item.id && !forbidden ? ' active' : ''}`} aria-label={index === 0 ? workspaceName : item.label} aria-current={activeId === item.id && !forbidden ? 'page' : undefined} title={item.label} onClick={() => go(item.id)}><Icon name={item.icon}/><span>{item.label}</span></button>)}</nav><div className="nav-label">ACCOUNT</div><button className={`nav-item notice-nav${activeId === 'notifications' && !forbidden ? ' active' : ''}`} onClick={() => go('notifications')} title="通知中心" aria-label="通知中心" aria-description={unreadCount > 0 ? `${unreadCount} 条未读通知` : undefined} aria-current={realNotices ? 'page' : undefined}><Icon name="bell"/><span>通知中心</span>{unreadCount > 0 && <b className="notice-unread" aria-hidden="true">{unreadCount > 99 ? '99+' : unreadCount}</b>}</button></div>
       <div className="sidebar-foot"><div className="identity"><div className="avatar">{user.email.slice(0, 1).toUpperCase()}</div><span>{user.email}<br/><small>模拟环境 · Asia/Shanghai</small></span></div><button className="sidebar-logout" onClick={() => void logout(csrfToken)} disabled={working}>退出登录</button><button className="sidebar-preview" aria-label="查看 V4 视觉预览" title="查看 V4 视觉预览" onClick={() => navigate(`${ownPath}/preview/${user.role === 'admin' ? 'admin' : 'overview'}`)}><span className="sidebar-preview-label">查看 V4 视觉预览 ↗</span><span className="sidebar-preview-icon" aria-hidden="true">▣</span></button></div>
     </aside>
     <div className="main"><div className="topbar"><div className="topbar-leading"><button ref={mobileTrigger} className="icon-btn mobile-toggle" aria-label="打开导航" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)}><Icon name="menu"/></button><span className="crumb">GRIDLINE <span className="crumb-divider">/</span> {workspaceName} <span className="crumb-divider">/</span> <b>{currentLabel}</b></span></div><div className="top-actions"><span className="balance-chip">{user.role === 'admin' ? '模拟资源池 · 运营视图' : `模拟余额 · ${balanceError ? '读取失败' : balanceMinor === null ? '读取中' : `${money(balanceMinor)} 币`}`}</span><button className="icon-btn icon-wrap" aria-label="通知中心" onClick={() => go('notifications')}><Icon name="bell"/></button><button className="icon-btn" aria-label="切换浅色或深色主题" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}><Icon name={theme === 'light' ? 'moon' : 'sun'}/></button><span className="role-btn" aria-label={`当前角色：${user.role === 'admin' ? '管理员' : '学生'}`}>{user.role === 'admin' ? '管理员视图' : '学生视图'} <span aria-hidden="true">⌄</span></span></div></div>
       <main className="workspace" id="content">
         {forbidden ? <><div className="page-head"><div><div className="eyebrow">ACCESS / 权限</div><h1 tabIndex={-1}>无权访问此页面</h1><p>你的账号不具备此工作区的访问权限。</p></div></div><section className="permission" role="alert"><Button variant="primary" onClick={() => navigate(ownPath)}>返回我的工作区</Button></section></> : <>
-          {realAnalytics ? <AnalyticsPage/> : realOperations ? <EmergencyPage csrfToken={csrfToken} emergencyAccess={user.emergencyAccess}/> : configMatch ? <RentalConfigPage key={`${user.id}:${configMatch[1]}:${configMatch[2]??''}:${configMatch[3]??''}`} userId={user.id} serverId={configMatch[1]} restoreId={configMatch[2]} restoreRentalId={configMatch[3]} csrfToken={csrfToken} onBack={() => navigate(configMatch[2]?'/student/instances':`/student/market/${configMatch[1]}`)} onResult={() => { setBalanceVersion(v => v+1);navigate('/student/instances'); }}/> : realInstances ? <RentalsPage userId={user.id} csrfToken={csrfToken} onMarket={() => navigate('/student/market')} onRestore={r => navigate(`/student/market/${r.serverId}/configure/${r.instanceId}/${r.id}`)} onBalanceChanged={() => setBalanceVersion(v => v + 1)} focusInstanceId={focusInstance}/> : marketMatch ? <MarketPage serverId={marketMatch[1]} onServer={id => navigate(`/student/market/${id}`)} onBack={() => navigate('/student/market')} onConfigure={rentalConfigure ? id => navigate(`/student/market/${id}/configure`) : undefined}/> : realTemplates ? (user.role === 'admin' ? <AdminTemplatesPage csrfToken={csrfToken}/> : <StudentTemplatesPage userId={user.id} csrfToken={csrfToken} onMarket={() => navigate('/student/market')}/>) : realPool ? <PoolPage csrfToken={csrfToken}/> : realQuota ? <QuotaPage csrfToken={csrfToken}/> : realApprovals ? <ApprovalsPage csrfToken={csrfToken}/> : realNotices ? <PriceNoticesPage admin={user.role==='admin'} csrfToken={csrfToken} onServer={id => navigate(`/student/market/${id}`)} onInstance={id => navigate(`/student/instances/${id}`)} onQuota={()=>navigate('/student/quota')}/> : realIncidents ? <RetentionIncidentsPage/> : realWallet ? <WalletPage admin={user.role === 'admin'} csrfToken={csrfToken} balanceMinor={balanceMinor} balanceError={balanceError} refresh={() => setBalanceVersion(v => v + 1)}/> : activeId === 'overview' && user.role === 'student' ? <StudentHome preview={false} go={go} balanceMinor={balanceMinor} quota={quotaSummary}/> : <AdminOverview go={go}/>}
+          {realAnalytics ? <AnalyticsPage/> : realOperations ? <EmergencyPage csrfToken={csrfToken} emergencyAccess={user.emergencyAccess}/> : configMatch ? <RentalConfigPage key={`${user.id}:${configMatch[1]}:${configMatch[2]??''}:${configMatch[3]??''}`} userId={user.id} serverId={configMatch[1]} restoreId={configMatch[2]} restoreRentalId={configMatch[3]} csrfToken={csrfToken} onBack={() => navigate(configMatch[2]?'/student/instances':`/student/market/${configMatch[1]}`)} onResult={() => { setBalanceVersion(v => v+1);navigate('/student/instances'); }}/> : realInstances ? <RentalsPage userId={user.id} csrfToken={csrfToken} onMarket={() => navigate('/student/market')} onRestore={r => navigate(`/student/market/${r.serverId}/configure/${r.instanceId}/${r.id}`)} onBalanceChanged={() => setBalanceVersion(v => v + 1)} focusInstanceId={focusInstance}/> : marketMatch ? <MarketPage serverId={marketMatch[1]} onServer={id => navigate(`/student/market/${id}`)} onBack={() => navigate('/student/market')} onConfigure={rentalConfigure ? id => navigate(`/student/market/${id}/configure`) : undefined}/> : realTemplates ? (user.role === 'admin' ? <AdminTemplatesPage csrfToken={csrfToken}/> : <StudentTemplatesPage userId={user.id} csrfToken={csrfToken} onMarket={() => navigate('/student/market')}/>) : realPool ? <PoolPage csrfToken={csrfToken}/> : realQuota ? <QuotaPage csrfToken={csrfToken}/> : realApprovals ? <ApprovalsPage csrfToken={csrfToken}/> : realNotices ? <PriceNoticesPage admin={user.role==='admin'} csrfToken={csrfToken} onServer={id => navigate(`/student/market/${id}`)} onInstance={id => navigate(`/student/instances/${id}`)} onQuota={()=>navigate('/student/quota')} onRead={()=>setUnreadVersion(version=>version+1)}/> : realIncidents ? <RetentionIncidentsPage/> : realWallet ? <WalletPage admin={user.role === 'admin'} csrfToken={csrfToken} balanceMinor={balanceMinor} balanceError={balanceError} refresh={() => setBalanceVersion(v => v + 1)}/> : activeId === 'overview' && user.role === 'student' ? <StudentHome preview={false} go={go} balanceMinor={balanceMinor} quota={quotaSummary}/> : <AdminOverview go={go}/>}
         </>}
         {error && <p className="notice bad" role="alert">{error}</p>}
       </main>

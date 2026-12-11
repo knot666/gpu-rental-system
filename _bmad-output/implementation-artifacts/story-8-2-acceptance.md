@@ -106,3 +106,11 @@ Story 9.3 紧急结束事件源由后续故事接入通用 `notice_enqueue`。�
 2026-12-07，基于 `baec38c` 合并版本在 Linux / Node.js 26.13.0 执行全部 17 个 `tests/*.integration.test.mjs`，结果 163/163 通过，0 失败、0 跳过，耗时约 349 秒。运行使用新建的外层随机 `_test` 库，旧套件在该库运行，新套件继续创建各自随机库，结束后清理，避免历史共享测试库的迁移漂移。
 
 等效命令为 `node --test --test-concurrency=1 tests/*.integration.test.mjs`。完整日志保存在 `E:/SE/.gridline-local/linux-verify/story-8-2-all-integration.log`，实际运行包装脚本为同目录 `run-all.mjs`。覆盖身份、钱包、资源池、配额、小时及日租、无卡、保留与恢复、模板、镜像、监测、通知和 Story 9.1 账单的当前集成测试。浏览器证据沿用本记录前述独立执行结果。
+
+## 2026-12-11 人工验收反馈与修订
+
+用户要求在通知中心侧栏入口用红色数字圆标显示未读数。此需求由用户在人工验收中提出，修订版待用户亲测确认。 [决策日志 D18](../../decision-log.md)
+
+- 迁移 032 提供按本人和角色查询的未读总数。侧栏登录后查询，标记已读后刷新，页面可见时每 30 秒检查新投递。未读数为 0 时隐藏，超过 99 时显示 `99+`，辅助技术可读取实际数字。
+- 构建、修改范围 lint 与真实 Chrome、隔离 PG18 通知回归 5/5 通过。验证单条读完消失、102 条跨页计数、读旧通知后变成 101，以及学生请求管理员计数被拒绝。
+- 1280×800 浅深主题保留 V4 的侧栏入口和角标位置，按人工要求改成红底白字。 [学生正式](visual-evidence/story-8-2/unread-badge/react-student-notifications-light-1280x800.png) · [学生 V4](visual-evidence/story-8-2/unread-badge/v4-student-notifications-light-1280x800.png) · [管理员正式](visual-evidence/story-8-2/unread-badge/react-admin-notifications-dark-1280x800.png) · [管理员 V4](visual-evidence/story-8-2/unread-badge/v4-admin-notifications-dark-1280x800.png)
